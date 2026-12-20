@@ -62,11 +62,16 @@ def shell_session(vm, log):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
-    command("help\r\n", "help  ticks  mem  alloc  free  user  fault")
+    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello")
     fault_pc = instruction_pc(normal, "user_fault", r"csrr\s+zero,\s*sstatus")
     for _ in range(2):
         command("user\n", "user breakpoint: completed")
         command("fault\n", f"user fault: illegal instruction at 0x{fault_pc:016x}")
+        low = int(command("ticks\n", r"(\d+)")[1])
+        hello = command("hello\n", r"Hello from user space!\nticks = (\d+)\nexit status = 7")
+        high = int(command("ticks\n", r"(\d+)")[1])
+        if not low <= int(hello[1]) <= high:
+            sys.exit(f"Invalid user tick count, see {log.name}")
         command("mem\n", "256 pages free")
     before = int(command("ticks\n", r"(\d+)")[1])
     vm.stdin.write(b"ti")

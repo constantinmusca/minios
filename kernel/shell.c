@@ -21,7 +21,14 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free  user  fault\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault  hello\n");
+    } else if (equal(line, "hello")) {
+        long status = user_run(user_hello);
+        if (status >= 0) {
+            uart_puts("exit status = ");
+            uart_decimal(status);
+            uart_puts("\n");
+        }
     } else if (equal(line, "user")) {
         user_run(user_demo);
     } else if (equal(line, "fault")) {

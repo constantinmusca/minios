@@ -112,6 +112,7 @@ trap_entry:
     csrr a1, sepc
     csrr a2, stval
     csrr a3, sstatus
+    mv a4, sp                    # saved x0..x31 slots for syscall arguments/results
     call trap_handler
     bnez a0, .Lfinish_user
 
@@ -126,8 +127,10 @@ trap_entry:
     sret
 
 .Lfinish_user:
-    # Drop the user frame. Resume the caller of user_run in S mode.
+    # Return the exit status from the user frame to the saved shell frame.
+    ld t0, 80(sp)                # user a0
     addi sp, sp, 256
+    sd t0, 80(sp)                # kernel a0, restored by .Lresume
     ld t0, 8(sp)                 # saved kernel ra
     csrw sepc, t0
     li t0, SPP | SPIE

@@ -3,7 +3,7 @@ QEMU ?= qemu-system-riscv64
 KERNEL := build/kernel.elf
 BREAKPOINT := build/breakpoint.elf
 PAGES := build/pages.elf
-SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/timer.c user/demo.c \
+SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/timer.c user/demo.c user/lib.c \
            kernel/main.c kernel/uart.c kernel/trap.c kernel/pages.c kernel/shell.c
 FLAGS := --target=riscv64-unknown-elf -march=rv64imac -mabi=lp64 \
          -mcmodel=medany -msmall-data-limit=0 -Iarch/riscv -ffreestanding -nostdlib \
@@ -16,7 +16,7 @@ all: $(KERNEL)
 $(PAGES): FLAGS += -DTEST_PAGES -Ikernel
 $(PAGES): tests/pages.c
 $(BREAKPOINT): FLAGS += -DTEST_BREAKPOINT
-$(KERNEL) $(BREAKPOINT) $(PAGES): $(SOURCES) kernel/pages.h kernel/shell.h kernel/uart.h arch/riscv/timer.h arch/riscv/user.h linker.ld Makefile
+$(KERNEL) $(BREAKPOINT) $(PAGES): $(SOURCES) kernel/pages.h kernel/shell.h kernel/uart.h arch/riscv/timer.h arch/riscv/user.h arch/riscv/syscall.h user/lib.h linker.ld Makefile
 	mkdir -p build
 	$(CLANG) $(FLAGS) -fuse-ld=lld -Wl,-T,linker.ld $(filter %.S %.c,$^) -o $@
 

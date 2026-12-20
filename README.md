@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first six milestones of
+MiniOS is a freestanding RV64 kernel covering the first seven milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -21,6 +21,7 @@ then press **x** to exit QEMU.
 | `mem` | Show how many of the 256 pages are free. |
 | `alloc` | Reserve one 4 KiB page and print its physical address. |
 | `free` | Release the page held by the shell. |
+| `hello` | Print a greeting and tick count from User mode, then report exit status 7. |
 | `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
 | `fault` | Attempt a privileged register read in User mode and report the fault. |
 
@@ -71,13 +72,43 @@ stack and stores that stack pointer in `sscratch`. It sets `sepc` to the
 program entry, clears `sstatus.SPP`, selects a separate 4 KiB stack and
 executes `sret`. On a user trap, the CPU enters Supervisor mode and the
 entry code swaps back to the kernel stack before saving registers.
-A timer resumes the user program. A user exception ends the run and
-restores the shell. In Supervisor mode, zero in `sscratch` tells the
+Timer interrupts and returning system calls resume the user program.
+A breakpoint, fault or explicit exit restores the shell. In Supervisor mode, zero in `sscratch` tells the
 trap entry to keep the current kernel stack.
 
-Only run trusted examples. Both programs share the kernel image and
-physical memory. The demo reads the tick counter directly through
-`timer_ticks()` until system calls and paging are introduced.
+## Try the system calls
+
+Run `hello` at the prompt. The count varies with uptime.
+
+```text
+mini> hello
+Hello from user space!
+ticks = 19
+exit status = 7
+```
+
+The wrappers in `user/lib.c` place the call number in `a7`, pass arguments
+starting at `a0`, and execute `ecall`. Returning calls deliver a result in
+`a0`. The user program passes individual bytes to the kernel, so no user
+pointers cross this interface.
+
+| Number | Wrapper | Behavior |
+| --- | --- | --- |
+| 1 | `putchar(c)` | Print and return the low byte of `c`. |
+| 2 | `ticks()` | Return the 64-bit timer interrupt count. |
+| 3 | `exit(status)` | End the run and return the low eight bits of the status to the shell. |
+
+The demo first checks that unknown call 999 returns -1. It exits with
+status 1 if that check fails. Status 7 demonstrates a successful nonzero
+return to the shell.
+
+In `kernel/trap.c`, exception code 8 identifies a user environment call.
+The handler updates the saved registers and advances `sepc` by four bytes
+for returning calls, including unknown calls. Supervisor calls to OpenSBI
+use a separate firmware path.
+
+Only run trusted examples. The programs still share physical memory with
+the kernel until paging is introduced.
 
 ## Investigate a supervisor breakpoint
 
@@ -119,6 +150,6 @@ written under `build/`.
 
 | Log | Check |
 | --- | --- |
-| `kernel.log` | User-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
+| `kernel.log` | System calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
 | `pages.log` | A separate test kernel fills the pool, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |

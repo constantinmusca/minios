@@ -1,3 +1,4 @@
+#include "syscall.h"
 #include "timer.h"
 #include "uart.h"
 
@@ -5,8 +6,36 @@
 
 #define SSTATUS_SPP (1UL << 8)
 
+enum { REG_A0 = 10, REG_A7 = 17 };
+
+static int user_syscall(uint64_t *regs, uint64_t pc)
+{
+    switch (regs[REG_A7]) {
+    case SYS_PUTCHAR:
+        regs[REG_A0] &= 0xff;
+        if (regs[REG_A0] == '\n')
+            uart_putc('\r');
+        uart_putc(regs[REG_A0]);
+        break;
+    case SYS_TICKS:
+        regs[REG_A0] = timer_ticks();
+        break;
+    case SYS_EXIT:
+        regs[REG_A0] &= 0xff;
+        return 1;
+    default:
+        regs[REG_A0] = -1;
+        break;
+    }
+
+    // ECALL is always four bytes, even with compressed instructions enabled.
+    __asm__ volatile ("csrw sepc, %0" :: "r"(pc + 4));
+    return 0;
+}
+
 // Return one to unwind a finished user program, zero to resume execution.
-int trap_handler(uint64_t cause, uint64_t pc, uint64_t value, uint64_t status)
+int trap_handler(uint64_t cause, uint64_t pc, uint64_t value, uint64_t status,
+                 uint64_t *regs)
 {
     if (cause == SUPERVISOR_TIMER_INTERRUPT) {
         timer_interrupt();
@@ -14,6 +43,10 @@ int trap_handler(uint64_t cause, uint64_t pc, uint64_t value, uint64_t status)
     }
 
     if (!(status & SSTATUS_SPP) && !(cause >> 63)) {
+        if (cause == 8) // Environment call from User mode
+            return user_syscall(regs, pc);
+
+        regs[REG_A0] = -1;
         if (cause == 3) {
             uart_puts("user breakpoint: completed\n");
         } else {
