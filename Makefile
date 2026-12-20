@@ -1,0 +1,33 @@
+CLANG ?= clang
+QEMU ?= qemu-system-riscv64
+KERNEL := build/kernel.elf
+BREAKPOINT := build/breakpoint.elf
+SOURCES := arch/riscv/boot.S arch/riscv/trap.S kernel/main.c kernel/uart.c kernel/trap.c
+FLAGS := --target=riscv64-unknown-elf -march=rv64imac -mabi=lp64 \
+         -mcmodel=medany -msmall-data-limit=0 -ffreestanding -nostdlib \
+         -Wall -Wextra -Werror -O2 -g
+QEMU_FLAGS := -machine virt -smp 1 -m 128M -bios default -nographic
+
+.PHONY: all run breakpoint test inspect clean
+all: $(KERNEL)
+
+$(BREAKPOINT): FLAGS += -DTEST_BREAKPOINT
+$(KERNEL) $(BREAKPOINT): $(SOURCES) kernel/uart.h linker.ld Makefile
+	mkdir -p build
+	$(CLANG) $(FLAGS) -fuse-ld=lld -Wl,-T,linker.ld $(SOURCES) -o $@
+
+run: $(KERNEL)
+	$(QEMU) $(QEMU_FLAGS) -kernel $(KERNEL)
+
+breakpoint: $(BREAKPOINT)
+	$(QEMU) $(QEMU_FLAGS) -kernel $(BREAKPOINT)
+
+test: $(KERNEL) $(BREAKPOINT)
+	python3 tests/smoke.py $(KERNEL) $(BREAKPOINT) $(QEMU) $(QEMU_FLAGS)
+
+inspect: $(KERNEL)
+	llvm-readelf -h -S $(KERNEL)
+	llvm-objdump -d $(KERNEL)
+
+clean:
+	rm -f $(KERNEL) $(BREAKPOINT)
