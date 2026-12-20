@@ -2,9 +2,10 @@ CLANG ?= clang
 QEMU ?= qemu-system-riscv64
 KERNEL := build/kernel.elf
 BREAKPOINT := build/breakpoint.elf
-SOURCES := arch/riscv/boot.S arch/riscv/trap.S kernel/main.c kernel/uart.c kernel/trap.c
+SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/timer.c \
+           kernel/main.c kernel/uart.c kernel/trap.c
 FLAGS := --target=riscv64-unknown-elf -march=rv64imac -mabi=lp64 \
-         -mcmodel=medany -msmall-data-limit=0 -ffreestanding -nostdlib \
+         -mcmodel=medany -msmall-data-limit=0 -Iarch/riscv -ffreestanding -nostdlib \
          -Wall -Wextra -Werror -O2 -g
 QEMU_FLAGS := -machine virt -smp 1 -m 128M -bios default -nographic
 
@@ -12,7 +13,7 @@ QEMU_FLAGS := -machine virt -smp 1 -m 128M -bios default -nographic
 all: $(KERNEL)
 
 $(BREAKPOINT): FLAGS += -DTEST_BREAKPOINT
-$(KERNEL) $(BREAKPOINT): $(SOURCES) kernel/uart.h linker.ld Makefile
+$(KERNEL) $(BREAKPOINT): $(SOURCES) kernel/uart.h arch/riscv/timer.h linker.ld Makefile
 	mkdir -p build
 	$(CLANG) $(FLAGS) -fuse-ld=lld -Wl,-T,linker.ld $(SOURCES) -o $@
 

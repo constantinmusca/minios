@@ -21,9 +21,13 @@ def boot(elf):
     return log.read_text(errors="replace")
 
 
-if not boot(normal).endswith("\nK\n"):
+output = boot(normal)
+if "\nK\n" not in output or "Fatal" in output:
     sys.exit("Unexpected normal boot, see build/kernel.log")
-print("Normal boot passed")
+counts = [int(n, 16) for n in re.findall(r"^ticks = 0x([0-9a-f]{16})$", output, re.M)]
+if len(counts) < 3 or counts[0] == 0 or any(a >= b for a, b in zip(counts, counts[1:])):
+    sys.exit("Expected increasing ticks, see build/kernel.log")
+print(f"Normal boot passed, {len(counts)} increasing tick reports")
 
 disassembly = subprocess.check_output(["llvm-objdump", "-d", breakpoint_elf], text=True)
 address, = re.findall(r"^\s*([0-9a-f]+):.*\bebreak\b", disassembly, re.M)

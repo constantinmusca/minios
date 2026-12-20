@@ -39,12 +39,42 @@ trap_entry:
     sd t5, 240(sp)
     sd t6, 248(sp)
 
-    # All traps are fatal for now. Pass the hardware report to C.
+    # Pass the hardware report to C.
     csrr a0, scause
     csrr a1, sepc
     csrr a2, stval
     call trap_handler
-.Lhalt:
-    wfi
-    j .Lhalt
+    # Interrupts remain masked until sret resumes at the unchanged sepc.
+    ld ra, 8(sp)
+    ld gp, 24(sp)
+    ld tp, 32(sp)
+    ld t1, 48(sp)
+    ld t2, 56(sp)
+    ld s0, 64(sp)
+    ld s1, 72(sp)
+    ld a0, 80(sp)
+    ld a1, 88(sp)
+    ld a2, 96(sp)
+    ld a3, 104(sp)
+    ld a4, 112(sp)
+    ld a5, 120(sp)
+    ld a6, 128(sp)
+    ld a7, 136(sp)
+    ld s2, 144(sp)
+    ld s3, 152(sp)
+    ld s4, 160(sp)
+    ld s5, 168(sp)
+    ld s6, 176(sp)
+    ld s7, 184(sp)
+    ld s8, 192(sp)
+    ld s9, 200(sp)
+    ld s10, 208(sp)
+    ld s11, 216(sp)
+    ld t3, 224(sp)
+    ld t4, 232(sp)
+    ld t5, 240(sp)
+    ld t6, 248(sp)
+    ld t0, 40(sp)
+    ld sp, 16(sp)
+    sret
     .size trap_entry, . - trap_entry
