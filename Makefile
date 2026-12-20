@@ -2,8 +2,9 @@ CLANG ?= clang
 QEMU ?= qemu-system-riscv64
 KERNEL := build/kernel.elf
 BREAKPOINT := build/breakpoint.elf
+PAGES := build/pages.elf
 SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/timer.c \
-           kernel/main.c kernel/uart.c kernel/trap.c
+           kernel/main.c kernel/uart.c kernel/trap.c kernel/pages.c
 FLAGS := --target=riscv64-unknown-elf -march=rv64imac -mabi=lp64 \
          -mcmodel=medany -msmall-data-limit=0 -Iarch/riscv -ffreestanding -nostdlib \
          -Wall -Wextra -Werror -O2 -g
@@ -12,10 +13,12 @@ QEMU_FLAGS := -machine virt -smp 1 -m 128M -bios default -nographic
 .PHONY: all run breakpoint test inspect clean
 all: $(KERNEL)
 
+$(PAGES): FLAGS += -DTEST_PAGES -Ikernel
+$(PAGES): tests/pages.c
 $(BREAKPOINT): FLAGS += -DTEST_BREAKPOINT
-$(KERNEL) $(BREAKPOINT): $(SOURCES) kernel/uart.h arch/riscv/timer.h linker.ld Makefile
+$(KERNEL) $(BREAKPOINT) $(PAGES): $(SOURCES) kernel/pages.h kernel/uart.h arch/riscv/timer.h linker.ld Makefile
 	mkdir -p build
-	$(CLANG) $(FLAGS) -fuse-ld=lld -Wl,-T,linker.ld $(SOURCES) -o $@
+	$(CLANG) $(FLAGS) -fuse-ld=lld -Wl,-T,linker.ld $(filter %.S %.c,$^) -o $@
 
 run: $(KERNEL)
 	$(QEMU) $(QEMU_FLAGS) -kernel $(KERNEL)
@@ -23,12 +26,12 @@ run: $(KERNEL)
 breakpoint: $(BREAKPOINT)
 	$(QEMU) $(QEMU_FLAGS) -kernel $(BREAKPOINT)
 
-test: $(KERNEL) $(BREAKPOINT)
-	python3 tests/smoke.py $(KERNEL) $(BREAKPOINT) $(QEMU) $(QEMU_FLAGS)
+test: $(KERNEL) $(BREAKPOINT) $(PAGES)
+	python3 tests/smoke.py $(KERNEL) $(BREAKPOINT) $(PAGES) $(QEMU) $(QEMU_FLAGS)
 
 inspect: $(KERNEL)
 	llvm-readelf -h -S $(KERNEL)
 	llvm-objdump -d $(KERNEL)
 
 clean:
-	rm -f $(KERNEL) $(BREAKPOINT)
+	rm -f $(KERNEL) $(BREAKPOINT) $(PAGES)

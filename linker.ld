@@ -22,4 +22,10 @@ SECTIONS
         . += 16K;
         __stack_top = .;
     }
+    .pages (NOLOAD) : ALIGN(4096) {
+        __pages_start = .;
+        . += 1M;
+        __pages_end = .;
+    }
+    ASSERT(__pages_end <= 0x88000000, "Page pool exceeds 128 MiB RAM")
 }

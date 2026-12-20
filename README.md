@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first three milestones of
+MiniOS is a freestanding RV64 kernel covering the first four milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -53,6 +53,31 @@ the kernel after printing three hexadecimal values.
 Exit QEMU and run `llvm-objdump -d build/breakpoint.elf | grep ebreak`.
 The instruction address should match `sepc`.
 
-Run `make test` with Python 3 and llvm-objdump to check for increasing
-ticks and compare the breakpoint address with the disassembly. Each VM runs for two seconds. Serial logs are saved in
-`build/kernel.log` and `build/breakpoint.log`.
+## Allocate physical pages
+
+Run `make inspect` and find `.pages` immediately after `.stack`. The linker
+reserves 1 MiB aligned to 4096 bytes. Paging is off, so the kernel can
+access these physical addresses directly.
+
+In `kernel/pages.c`, one bit per page in a 32-byte bitmap tracks the 256
+pages. Boot clears the bitmap with the rest of `.bss`. Use the functions
+in `kernel/pages.h` from the main loop, outside interrupt handlers.
+
+- `page_alloc()` returns the lowest free page or `NULL` when full. A reused
+  page can still contain data from its previous allocation.
+- `page_free(page)` returns false for a misaligned address, an address
+  outside the pool, or a page that is already free.
+- `pages_free_count()` returns the number of available pages.
+
+## Run the tests
+
+Run `make test` with Python 3 and llvm-objdump. Each QEMU boot runs for
+two seconds and writes a serial log under `build/`.
+
+| Log | Check |
+| --- | --- |
+| `kernel.log` | Tick counts increase. |
+| `breakpoint.log` | The reported breakpoint matches the disassembly. |
+| `pages.log` | A separate test kernel fills the pool, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |
+
+The normal boot keeps printing ticks and leaves the pool available.

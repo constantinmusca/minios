@@ -7,6 +7,10 @@ void kmain(void)
 #ifdef TEST_BREAKPOINT
     __asm__ volatile ("ebreak");
 #endif
+#ifdef TEST_PAGES
+    extern void test_pages(void);
+    test_pages();
+#endif
     timer_start();
     uint64_t last = 0;
     for (;;) {

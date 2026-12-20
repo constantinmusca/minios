@@ -1,10 +1,10 @@
-"""Boot both kernels and compare the reported breakpoint with the ELF."""
+"""Exercise timer, breakpoint and physical page allocation in QEMU."""
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-normal, breakpoint_elf, *qemu = sys.argv[1:]
+normal, breakpoint_elf, pages_elf, *qemu = sys.argv[1:]
 
 
 def boot(elf):
@@ -37,3 +37,8 @@ report = (rf"\nK\nFatal supervisor trap\nscause = 0x0000000000000003\n"
 if not re.search(report, boot(breakpoint_elf)):
     sys.exit(f"Expected breakpoint at {pc:#x}, see build/breakpoint.log")
 print(f"Breakpoint passed, sepc matches ebreak at {pc:#x}")
+
+output = boot(pages_elf)
+if "\nK\nPage tests passed\n" not in output or "Fatal" in output:
+    sys.exit("Page tests failed, see build/pages.log")
+print("Page allocation tests passed")
