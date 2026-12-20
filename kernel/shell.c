@@ -1,0 +1,103 @@
+#include "shell.h"
+#include "pages.h"
+#include "timer.h"
+#include "uart.h"
+
+static bool equal(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+static void execute(const char *line)
+{
+    static void *held;
+
+    if (!*line)
+        return;
+
+    if (equal(line, "help")) {
+        uart_puts("help  ticks  mem  alloc  free\n");
+    } else if (equal(line, "ticks")) {
+        uart_decimal(timer_ticks());
+        uart_puts("\n");
+    } else if (equal(line, "mem")) {
+        uart_decimal(pages_free_count());
+        uart_puts(" pages free\n");
+    } else if (equal(line, "alloc")) {
+        if (held) {
+            uart_puts("page already held\n");
+            return;
+        }
+        held = page_alloc();
+        if (!held) {
+            uart_puts("no free pages\n");
+            return;
+        }
+        uart_puts("allocated ");
+        uart_hex((uintptr_t)held);
+        uart_puts("\n");
+    } else if (equal(line, "free")) {
+        if (!held) {
+            uart_puts("no page held\n");
+            return;
+        }
+        if (!page_free(held)) {
+            uart_puts("release failed\n");
+            return;
+        }
+        uart_puts("released ");
+        uart_hex((uintptr_t)held);
+        uart_puts("\n");
+        held = NULL;
+    } else {
+        uart_puts("unknown command\n");
+    }
+}
+
+_Noreturn void shell_run(void)
+{
+    char line[64];
+    bool after_cr = false;
+    uart_puts("MiniOS ready\n");
+    for (;;) {
+        uart_puts("mini> ");
+        size_t length = 0;
+        bool overflow = false;
+        for (;;) {
+            char c = uart_getc();
+            bool skip_lf = after_cr && c == '\n';
+            after_cr = c == '\r';
+            if (skip_lf)
+                continue;
+            if (c == '\r' || c == '\n')
+                break;
+            // Once full, discard the entire command through its terminator.
+            if (overflow)
+                continue;
+            if (c == '\b' || c == 127) {
+                if (length) {
+                    --length;
+                    uart_puts("\b \b");
+                }
+            } else if (c >= ' ' && c <= '~') {
+                if (length == sizeof line - 1) {
+                    overflow = true;
+                    continue;
+                }
+                line[length++] = c;
+                uart_putc(c);
+            }
+        }
+        uart_puts("\n");
+        if (overflow) {
+            uart_puts("line too long\n");
+        } else {
+            line[length] = '\0';
+            execute(line);
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first four milestones of
+MiniOS is a freestanding RV64 kernel covering the five milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -8,9 +8,28 @@ MiniOS is a freestanding RV64 kernel covering the first four milestones of
 Put Make, Clang with RISC-V support, ld.lld, and qemu-system-riscv64 with
 OpenSBI on your PATH. On macOS, use upstream LLVM Clang for this build.
 
-Run `make run`. After the OpenSBI banner, look for a single `K` on its own
-line. Increasing hexadecimal tick counts follow. Press **Ctrl+A**, release, then
-press **X** (lowercase) to exit QEMU.
+Run `make run`. After the OpenSBI banner and the boot marker `K`, look
+for `MiniOS ready` and the `mini> ` prompt. Press **Ctrl+A**, release,
+then press **x** to exit QEMU.
+
+## Try the shell
+
+| Command | Result |
+| --- | --- |
+| `help` | List the five commands. |
+| `ticks` | Print the number of timer interrupts since startup in decimal. |
+| `mem` | Show how many of the 256 pages are free. |
+| `alloc` | Reserve one 4 KiB page and print its physical address. |
+| `free` | Release the page held by the shell. |
+
+Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 256 to
+255 and back. The shell can hold one page at a time. A second allocation
+or a release with no page held leaves the count unchanged.
+
+Enter commands in lowercase without arguments. Backspace and Delete erase
+the last character. Enter accepts CR, LF or CRLF. The buffer holds up to
+63 printable ASCII characters plus a terminator. Longer lines are discarded
+through the next line ending and produce a single error.
 
 ## Trace the handoff
 
@@ -19,7 +38,8 @@ Check that the ELF entry matches `_start` at 0x80200000. Follow the stack
 setup and the loop that clears .bss. This initializes the timer
 counter to zero. The CPU uses
 `stvec` to find `trap_entry` if a supervisor trap occurs. Boot then calls
-`kmain`, which prints K through `uart_puts` and starts the timer.
+`kmain`, which prints K through `uart_puts` and starts the timer
+before entering `shell_run`.
 
 ## Follow a timer interrupt
 
@@ -31,11 +51,12 @@ supervisor timer interrupts and the global supervisor interrupt flag.
 On each timer interrupt, `trap_entry` saves the integer registers.
 The C handler recognizes interrupt code 5, increments the tick count
 and schedules the next deadline. Assembly restores the registers and
-uses `sret` to resume execution. The main loop prints the latest count
-when it changes and waits with `wfi` between updates.
+uses `sret` to resume execution. The shell polls the UART with interrupts
+enabled. Type `ti`, pause for a few seconds, then finish `cks` and press
+Enter. The counter keeps advancing while you type.
 
 Ticks count delivered interrupts. Delayed handling shifts the next
-deadline, and a busy main loop can skip printing intermediate counts.
+deadline, so the count is only an approximate measure of elapsed time.
 
 ## Investigate a breakpoint
 
@@ -71,13 +92,12 @@ in `kernel/pages.h` from the main loop, outside interrupt handlers.
 
 ## Run the tests
 
-Run `make test` with Python 3 and llvm-objdump. Each QEMU boot runs for
-two seconds and writes a serial log under `build/`.
+Run `make test` with Python 3 and llvm-objdump. The shell session has a
+10-second timeout. Each diagnostic boot runs for two seconds. Logs are
+written under `build/`.
 
 | Log | Check |
 | --- | --- |
-| `kernel.log` | Tick counts increase. |
+| `kernel.log` | All five commands, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
 | `pages.log` | A separate test kernel fills the pool, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |
-
-The normal boot keeps printing ticks and leaves the pool available.

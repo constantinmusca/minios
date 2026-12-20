@@ -1,5 +1,7 @@
 """Exercise timer, breakpoint and physical page allocation in QEMU."""
 import re
+import select
+import time
 import subprocess
 import sys
 from pathlib import Path
@@ -21,13 +23,69 @@ def boot(elf):
     return log.read_text(errors="replace")
 
 
-output = boot(normal)
-if "\nK\n" not in output or "Fatal" in output:
-    sys.exit("Unexpected normal boot, see build/kernel.log")
-counts = [int(n, 16) for n in re.findall(r"^ticks = 0x([0-9a-f]{16})$", output, re.M)]
-if len(counts) < 3 or counts[0] == 0 or any(a >= b for a, b in zip(counts, counts[1:])):
-    sys.exit("Expected increasing ticks, see build/kernel.log")
-print(f"Normal boot passed, {len(counts)} increasing tick reports")
+def shell_session(vm, log):
+    deadline = time.monotonic() + 10
+
+    def expect(suffix):
+        data = bytearray()
+        while not data.endswith(suffix):
+            timeout = deadline - time.monotonic()
+            if timeout <= 0 or not select.select([vm.stdout], [], [], timeout)[0]:
+                sys.exit(f"Timeout waiting for {suffix!r}, see {log.name}")
+            chunk = vm.stdout.read(4096)
+            if not chunk:
+                sys.exit(f"Shell exited early, see {log.name}")
+            log.write(chunk)
+            data.extend(chunk)
+        return data.decode().replace("\r\n", "\n")
+
+    prompt = b"mini> "
+    expect(b"K\r\nMiniOS ready\r\n" + prompt)
+
+    def command(keys, reply="", echo=None):
+        vm.stdin.write(keys.encode())
+        output = expect(prompt)
+        if echo is None:
+            echo = keys.rstrip("\r\n")
+        pattern = re.escape(echo) + "\n" + (reply + "\n" if reply else "") + "mini> "
+        match = re.fullmatch(pattern, output)
+        if not match:
+            sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
+        return match
+
+    command("help\r\n", "help  ticks  mem  alloc  free")
+    before = int(command("ticks\n", r"(\d+)")[1])
+    vm.stdin.write(b"ti")
+    expect(b"ti")
+    time.sleep(2)
+    after = int(command("cks\r", r"(\d+)")[1])
+    if after <= before:
+        sys.exit(f"Timer stalled during input, see {log.name}")
+
+    command("mem\n", "256 pages free")
+    address = command("alloc\r", r"allocated (0x[0-9a-f]+)")[1]
+    command("alloc\n", "page already held")
+    command("mem\n", "255 pages free")
+    command("free\n", "released " + address)
+    command("free\n", "no page held")
+    command("mem\n", "256 pages free")
+    command("\n")
+    command("bad\n", "unknown command")
+    for erase in ("\b", "\x7f"):
+        command(erase + "mex" + erase + "m\r", "256 pages free", "mex\b \bm")
+    command("x" * 63 + "\n", "unknown command")
+    command("x" * 64 + "alloc\n", "line too long", "x" * 63)
+    command("mem\n", "256 pages free")
+    print(f"Shell passed, ticks advanced from {before} to {after} during input")
+
+
+with Path(normal).with_suffix(".log").open("wb") as log:
+    with subprocess.Popen([*qemu, "-kernel", normal], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as vm:
+        try:
+            shell_session(vm, log)
+        finally:
+            vm.kill()
 
 disassembly = subprocess.check_output(["llvm-objdump", "-d", breakpoint_elf], text=True)
 address, = re.findall(r"^\s*([0-9a-f]+):.*\bebreak\b", disassembly, re.M)
