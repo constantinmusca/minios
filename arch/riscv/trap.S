@@ -74,9 +74,9 @@
     ld sp, 16(sp)
     .endm
 
-    .globl user_run
-    .type user_run, @function
-user_run:
+    .globl user_enter
+    .type user_enter, @function
+user_enter:
     # Preserve the shell continuation on its own stack. No interrupts may
     # arrive while sscratch is being repurposed for the user transition.
     csrci sstatus, 2
@@ -89,7 +89,7 @@ user_run:
     csrs sstatus, t0
     la sp, __user_stack_top
     sret
-    .size user_run, . - user_run
+    .size user_enter, . - user_enter
 
     .balign 4
     .globl trap_entry

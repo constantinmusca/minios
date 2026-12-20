@@ -47,7 +47,14 @@ int trap_handler(uint64_t cause, uint64_t pc, uint64_t value, uint64_t status,
             return user_syscall(regs, pc);
 
         regs[REG_A0] = -1;
-        if (cause == 3) {
+        if (cause == 12 || cause == 13 || cause == 15) {
+            uart_puts(cause == 12 ? "instruction" : cause == 13 ? "load" : "store");
+            uart_puts(" page fault at ");
+            uart_hex(value);
+            uart_puts(" pc ");
+            uart_hex(pc);
+            uart_puts("\n");
+        } else if (cause == 3) {
             uart_puts("user breakpoint: completed\n");
         } else {
             if (cause == 2)

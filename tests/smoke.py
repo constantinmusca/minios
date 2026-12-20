@@ -62,7 +62,21 @@ def shell_session(vm, log):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
-    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello")
+    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped")
+    symbols = subprocess.check_output(["llvm-nm", normal], text=True)
+    def address_of(name):
+        return int(re.search(rf"^([0-9a-f]+) . {name}$", symbols, re.M)[1], 16)
+
+    for _ in range(2):
+        command("data\n", "exit status = 0")
+        command("mem\n", "251 pages free")
+        for cmd, kind, symbol in [
+            ("writecode", "store", "__user_text"),
+            ("kernel", "load", "__kernel_text"),
+            ("unmapped", "load", "__user_guard"),
+        ]:
+            command(cmd + "\n", rf"{kind} page fault at 0x{address_of(symbol):016x} pc 0x[0-9a-f]{{16}}")
+            command("mem\n", "251 pages free")
     fault_pc = instruction_pc(normal, "user_fault", r"csrr\s+zero,\s*sstatus")
     for _ in range(2):
         command("user\n", "user breakpoint: completed")
@@ -72,7 +86,7 @@ def shell_session(vm, log):
         high = int(command("ticks\n", r"(\d+)")[1])
         if not low <= int(hello[1]) <= high:
             sys.exit(f"Invalid user tick count, see {log.name}")
-        command("mem\n", "256 pages free")
+        command("mem\n", "251 pages free")
     before = int(command("ticks\n", r"(\d+)")[1])
     vm.stdin.write(b"ti")
     expect(b"ti")
@@ -81,20 +95,23 @@ def shell_session(vm, log):
     if after <= before:
         sys.exit(f"Timer stalled during input, see {log.name}")
 
-    command("mem\n", "256 pages free")
+    command("mem\n", "251 pages free")
     address = command("alloc\r", r"allocated (0x[0-9a-f]+)")[1]
     command("alloc\n", "page already held")
-    command("mem\n", "255 pages free")
+    command("mem\n", "250 pages free")
+    command("data\n", "exit status = 0")
+    command("kernel\n", r"load page fault at 0x[0-9a-f]{16} pc 0x[0-9a-f]{16}")
+    command("mem\n", "250 pages free")
     command("free\n", "released " + address)
     command("free\n", "no page held")
-    command("mem\n", "256 pages free")
+    command("mem\n", "251 pages free")
     command("\n")
     command("bad\n", "unknown command")
     for erase in ("\b", "\x7f"):
-        command(erase + "mex" + erase + "m\r", "256 pages free", "mex\b \bm")
+        command(erase + "mex" + erase + "m\r", "251 pages free", "mex\b \bm")
     command("x" * 63 + "\n", "unknown command")
     command("x" * 64 + "alloc\n", "line too long", "x" * 63)
-    command("mem\n", "256 pages free")
+    command("mem\n", "251 pages free")
     print(f"Shell passed, ticks advanced from {before} to {after} during input")
 
 

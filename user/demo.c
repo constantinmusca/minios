@@ -37,3 +37,33 @@ void user_fault(void)
     // Reaching this breakpoint would mean the privilege check failed.
     __asm__ volatile ("ebreak");
 }
+
+// These symbols name virtual addresses selected by the linker.
+extern volatile uint64_t __user_data[], __user_guard[];
+extern volatile unsigned char __user_text[], __kernel_text[];
+
+void user_data(void)
+{
+    if (__user_data[0] != 0)
+        exit(1);
+    __user_data[0] = 1234;
+    exit(__user_data[0] == 1234 ? 0 : 2);
+}
+
+void user_write_code(void)
+{
+    __user_text[0] = 0;
+    exit(1);
+}
+
+void user_read_kernel(void)
+{
+    (void)__kernel_text[0];
+    exit(1);
+}
+
+void user_unmapped(void)
+{
+    (void)__user_guard[0];
+    exit(1);
+}

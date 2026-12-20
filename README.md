@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first seven milestones of
+MiniOS is a freestanding RV64 kernel covering the first eight milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -24,9 +24,13 @@ then press **x** to exit QEMU.
 | `hello` | Print a greeting and tick count from User mode, then report exit status 7. |
 | `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
 | `fault` | Attempt a privileged register read in User mode and report the fault. |
+| `data` | Check that the user data page starts at zero, then write and read it. |
+| `writecode` | Attempt to overwrite user code. |
+| `kernel` | Attempt to read supervisor code from User mode. |
+| `unmapped` | Attempt to read the guard page below the user stack. |
 
-Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 256 to
-255 and back. The shell can hold one page at a time. A second allocation
+Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 251 to
+250 and back. The shell can hold one page at a time. A second allocation
 or a release with no page held leaves the count unchanged.
 
 Enter commands in lowercase without arguments. Backspace and Delete erase
@@ -67,7 +71,7 @@ Run `user`, then `fault`, then `mem`. Both programs return to the shell.
 In `make inspect`, compare the reported fault address to the instruction
 that reads `sstatus` in `user_fault`.
 
-In `arch/riscv/trap.S`, `user_run` saves the shell registers on the kernel
+In `arch/riscv/trap.S`, `user_enter` saves the shell registers on the kernel
 stack and stores that stack pointer in `sscratch`. It sets `sepc` to the
 program entry, clears `sstatus.SPP`, selects a separate 4 KiB stack and
 executes `sret`. On a user trap, the CPU enters Supervisor mode and the
@@ -107,8 +111,25 @@ The handler updates the saved registers and advances `sepc` by four bytes
 for returning calls, including unknown calls. Supervisor calls to OpenSBI
 use a separate firmware path.
 
-Only run trusted examples. The programs still share physical memory with
-the kernel until paging is introduced.
+## Explore Sv39 paging
+
+In `kernel/vm.c`, `vm_init` builds three levels of page tables with 4 KiB
+leaves. The kernel, trap entry, kernel stack, page pool and UART use
+supervisor-only identity mappings. Five pages stay allocated for the root
+and two pairs of lower-level tables. This leaves 251 pages free at boot.
+
+The shell runs one program at a time in a shared page table. For each run,
+`user_run` maps user code read/execute, constants read-only, and fresh
+zeroed data and stack pages read/write without execute permission. It
+leaves a guard page unmapped between data and stack. On exit, breakpoint
+or fault, the kernel removes the user mappings and executes `sfence.vma`
+before releasing the two temporary pages. Separate process address spaces
+come in milestone 9.
+
+Run `data` and expect status 0. Then try `writecode`, `kernel` and
+`unmapped` separately. Each report gives the faulting memory address
+(`stval`) and instruction address (`sepc`). Check `mem` after each run.
+The free count should match the count before the command.
 
 ## Investigate a supervisor breakpoint
 
@@ -128,9 +149,9 @@ The `ebreak` in `kmain` should match `sepc`.
 
 ## Allocate physical pages
 
-Run `make inspect` and find `.pages` after `.stack` and `.user_stack`. The linker
-reserves 1 MiB aligned to 4096 bytes. Paging is off, so the kernel can
-access these physical addresses directly.
+Run `make inspect` and find `.pages` after `.stack`. The linker reserves
+1 MiB aligned to 4096 bytes. The kernel accesses the pool through its
+identity mapping.
 
 In `kernel/pages.c`, one bit per page in a 32-byte bitmap tracks the 256
 pages. Boot clears the bitmap with the rest of `.bss`. Use the functions
@@ -144,12 +165,12 @@ in `kernel/pages.h` from the main loop, outside interrupt handlers.
 
 ## Run the tests
 
-Run `make test` with Python 3 and llvm-objdump. The shell session has a
+Run `make test` with Python 3, llvm-nm and llvm-objdump. The shell session has a
 10-second timeout. Each diagnostic boot runs for two seconds. Logs are
 written under `build/`.
 
 | Log | Check |
 | --- | --- |
-| `kernel.log` | System calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
+| `kernel.log` | Page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
-| `pages.log` | A separate test kernel fills the pool, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |
+| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |

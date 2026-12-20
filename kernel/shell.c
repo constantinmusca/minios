@@ -13,6 +13,16 @@ static bool equal(const char *a, const char *b)
     return *a == *b;
 }
 
+static void run_program(void (*entry)(void))
+{
+    long status = user_run(entry);
+    if (status >= 0) {
+        uart_puts("exit status = ");
+        uart_decimal(status);
+        uart_puts("\n");
+    }
+}
+
 static void execute(const char *line)
 {
     static void *held;
@@ -21,14 +31,17 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free  user  fault  hello\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped\n");
     } else if (equal(line, "hello")) {
-        long status = user_run(user_hello);
-        if (status >= 0) {
-            uart_puts("exit status = ");
-            uart_decimal(status);
-            uart_puts("\n");
-        }
+        run_program(user_hello);
+    } else if (equal(line, "data")) {
+        run_program(user_data);
+    } else if (equal(line, "writecode")) {
+        run_program(user_write_code);
+    } else if (equal(line, "kernel")) {
+        run_program(user_read_kernel);
+    } else if (equal(line, "unmapped")) {
+        run_program(user_unmapped);
     } else if (equal(line, "user")) {
         user_run(user_demo);
     } else if (equal(line, "fault")) {

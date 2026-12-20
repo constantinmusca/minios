@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "vm.h"
 #include "timer.h"
 #include "uart.h"
 
@@ -12,6 +13,7 @@ void kmain(void)
     extern void test_pages(void);
     test_pages();
 #endif
+    vm_init();
     timer_start();
     shell_run();
 }
