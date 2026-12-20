@@ -15,6 +15,7 @@ _start:
 
 .Lready:
     # Direct mode: all supervisor traps enter at the same aligned address.
+    csrw sscratch, zero
     la t0, trap_entry
     csrw stvec, t0
     call kmain

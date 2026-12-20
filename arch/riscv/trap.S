@@ -1,10 +1,9 @@
     .section .text, "ax"
-    .balign 4
-    .globl trap_entry
-    .type trap_entry, @function
-trap_entry:
-    # Reserve one slot per integer register on the current kernel stack.
-    # x0 is constant. Save t0 before using it to recover the original sp.
+    .equ SPP, 0x100
+    .equ SPIE, 0x20
+
+    # One 8-byte slot per register. Slot x0 is unused.
+    .macro save_regs
     addi sp, sp, -256
     sd t0, 40(sp)
     addi t0, sp, 256
@@ -39,12 +38,9 @@ trap_entry:
     sd t5, 240(sp)
     sd t6, 248(sp)
 
-    # Pass the hardware report to C.
-    csrr a0, scause
-    csrr a1, sepc
-    csrr a2, stval
-    call trap_handler
-    # Interrupts remain masked until sret resumes at the unchanged sepc.
+    .endm
+
+    .macro restore_regs
     ld ra, 8(sp)
     ld gp, 24(sp)
     ld tp, 32(sp)
@@ -76,5 +72,65 @@ trap_entry:
     ld t6, 248(sp)
     ld t0, 40(sp)
     ld sp, 16(sp)
+    .endm
+
+    .globl user_run
+    .type user_run, @function
+user_run:
+    # Preserve the shell continuation on its own stack. No interrupts may
+    # arrive while sscratch is being repurposed for the user transition.
+    csrci sstatus, 2
+    save_regs
+    csrw sscratch, sp
+    csrw sepc, a0
+    li t0, SPP
+    csrc sstatus, t0
+    li t0, SPIE
+    csrs sstatus, t0
+    la sp, __user_stack_top
     sret
+    .size user_run, . - user_run
+
+    .balign 4
+    .globl trap_entry
+    .type trap_entry, @function
+trap_entry:
+    # sscratch is zero in S mode and the saved kernel sp in U mode.
+    # Swap before touching memory, even if the user sp is invalid.
+    csrrw sp, sscratch, sp
+    bnez sp, .Luser
+    csrrw sp, sscratch, sp
+    save_regs
+    j .Ldispatch
+.Luser:
+    save_regs
+    csrrw t0, sscratch, zero
+    sd t0, 16(sp)                # replace slot x2 with the actual user sp
+
+.Ldispatch:
+    csrr a0, scause
+    csrr a1, sepc
+    csrr a2, stval
+    csrr a3, sstatus
+    call trap_handler
+    bnez a0, .Lfinish_user
+
+    # A timer can interrupt either mode. Re-arm the stack swap only for U.
+    csrr t0, sstatus
+    andi t0, t0, SPP
+    bnez t0, .Lresume
+    addi t0, sp, 256
+    csrw sscratch, t0
+.Lresume:
+    restore_regs
+    sret
+
+.Lfinish_user:
+    # Drop the user frame. Resume the caller of user_run in S mode.
+    addi sp, sp, 256
+    ld t0, 8(sp)                 # saved kernel ra
+    csrw sepc, t0
+    li t0, SPP | SPIE
+    csrs sstatus, t0
+    j .Lresume
     .size trap_entry, . - trap_entry

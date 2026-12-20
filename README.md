@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the five milestones of
+MiniOS is a freestanding RV64 kernel covering the first six milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -16,11 +16,13 @@ then press **x** to exit QEMU.
 
 | Command | Result |
 | --- | --- |
-| `help` | List the five commands. |
+| `help` | List the available commands. |
 | `ticks` | Print the number of timer interrupts since startup in decimal. |
 | `mem` | Show how many of the 256 pages are free. |
 | `alloc` | Reserve one 4 KiB page and print its physical address. |
 | `free` | Release the page held by the shell. |
+| `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
+| `fault` | Attempt a privileged register read in User mode and report the fault. |
 
 Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 256 to
 255 and back. The shell can hold one page at a time. A second allocation
@@ -58,11 +60,30 @@ Enter. The counter keeps advancing while you type.
 Ticks count delivered interrupts. Delayed handling shifts the next
 deadline, so the count is only an approximate measure of elapsed time.
 
-## Investigate a breakpoint
+## Trace a user program
+
+Run `user`, then `fault`, then `mem`. Both programs return to the shell.
+In `make inspect`, compare the reported fault address to the instruction
+that reads `sstatus` in `user_fault`.
+
+In `arch/riscv/trap.S`, `user_run` saves the shell registers on the kernel
+stack and stores that stack pointer in `sscratch`. It sets `sepc` to the
+program entry, clears `sstatus.SPP`, selects a separate 4 KiB stack and
+executes `sret`. On a user trap, the CPU enters Supervisor mode and the
+entry code swaps back to the kernel stack before saving registers.
+A timer resumes the user program. A user exception ends the run and
+restores the shell. In Supervisor mode, zero in `sscratch` tells the
+trap entry to keep the current kernel stack.
+
+Only run trusted examples. Both programs share the kernel image and
+physical memory. The demo reads the tick counter directly through
+`timer_ticks()` until system calls and paging are introduced.
+
+## Investigate a supervisor breakpoint
 
 Run `make breakpoint` to boot a separate kernel that executes `ebreak`
 after printing K. The trap entry saves all writable integer registers on
-the kernel stack before calling the C handler. Unexpected traps halt
+the kernel stack before calling the C handler. Unexpected supervisor traps halt
 the kernel after printing three hexadecimal values.
 
 | Register | Meaning |
@@ -72,11 +93,11 @@ the kernel after printing three hexadecimal values.
 | `stval` | Extra information supplied by the CPU. For a breakpoint this can be zero or the instruction address. |
 
 Exit QEMU and run `llvm-objdump -d build/breakpoint.elf | grep ebreak`.
-The instruction address should match `sepc`.
+The `ebreak` in `kmain` should match `sepc`.
 
 ## Allocate physical pages
 
-Run `make inspect` and find `.pages` immediately after `.stack`. The linker
+Run `make inspect` and find `.pages` after `.stack` and `.user_stack`. The linker
 reserves 1 MiB aligned to 4096 bytes. Paging is off, so the kernel can
 access these physical addresses directly.
 
@@ -98,6 +119,6 @@ written under `build/`.
 
 | Log | Check |
 | --- | --- |
-| `kernel.log` | All five commands, timer progress during input, line editing, overflow recovery and command errors. |
+| `kernel.log` | User-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
 | `pages.log` | A separate test kernel fills the pool, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |

@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "user.h"
 #include "pages.h"
 #include "timer.h"
 #include "uart.h"
@@ -20,7 +21,11 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault\n");
+    } else if (equal(line, "user")) {
+        user_run(user_demo);
+    } else if (equal(line, "fault")) {
+        user_run(user_fault);
     } else if (equal(line, "ticks")) {
         uart_decimal(timer_ticks());
         uart_puts("\n");

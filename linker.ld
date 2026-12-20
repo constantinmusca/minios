@@ -22,6 +22,10 @@ SECTIONS
         . += 16K;
         __stack_top = .;
     }
+    .user_stack (NOLOAD) : ALIGN(4096) {
+        . += 4K;
+        __user_stack_top = .;
+    }
     .pages (NOLOAD) : ALIGN(4096) {
         __pages_start = .;
         . += 1M;

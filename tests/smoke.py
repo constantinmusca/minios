@@ -23,6 +23,15 @@ def boot(elf):
     return log.read_text(errors="replace")
 
 
+def instruction_pc(elf, function, instruction):
+    listing = subprocess.check_output(["llvm-objdump", "-d", elf], text=True)
+    # Keep compiler-generated local labels inside the function.
+    body = listing.split(f"<{function}>:\n", 1)[1]
+    body = re.split(r"^[0-9a-f]+ <[^.]", body, maxsplit=1, flags=re.M)[0]
+    address, = re.findall(rf"^\s*([0-9a-f]+):.*\b{instruction}\b", body, re.M)
+    return int(address, 16)
+
+
 def shell_session(vm, log):
     deadline = time.monotonic() + 10
 
@@ -53,7 +62,12 @@ def shell_session(vm, log):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
-    command("help\r\n", "help  ticks  mem  alloc  free")
+    command("help\r\n", "help  ticks  mem  alloc  free  user  fault")
+    fault_pc = instruction_pc(normal, "user_fault", r"csrr\s+zero,\s*sstatus")
+    for _ in range(2):
+        command("user\n", "user breakpoint: completed")
+        command("fault\n", f"user fault: illegal instruction at 0x{fault_pc:016x}")
+        command("mem\n", "256 pages free")
     before = int(command("ticks\n", r"(\d+)")[1])
     vm.stdin.write(b"ti")
     expect(b"ti")
@@ -87,9 +101,7 @@ with Path(normal).with_suffix(".log").open("wb") as log:
         finally:
             vm.kill()
 
-disassembly = subprocess.check_output(["llvm-objdump", "-d", breakpoint_elf], text=True)
-address, = re.findall(r"^\s*([0-9a-f]+):.*\bebreak\b", disassembly, re.M)
-pc = int(address, 16)
+pc = instruction_pc(breakpoint_elf, "kmain", "ebreak")
 report = (rf"\nK\nFatal supervisor trap\nscause = 0x0000000000000003\n"
           rf"sepc   = 0x{pc:016x}\nstval  = 0x[0-9a-f]{{16}}\nHalted\n\Z")
 if not re.search(report, boot(breakpoint_elf)):
