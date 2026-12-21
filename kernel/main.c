@@ -15,5 +15,9 @@ void kmain(void)
 #endif
     vm_init();
     timer_start();
+#ifdef TEST_PAGES
+    extern void test_processes(void);
+    test_processes();
+#endif
     shell_run();
 }

@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first eight milestones of
+MiniOS is a freestanding RV64 kernel covering the first nine milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -71,8 +71,8 @@ Run `user`, then `fault`, then `mem`. Both programs return to the shell.
 In `make inspect`, compare the reported fault address to the instruction
 that reads `sstatus` in `user_fault`.
 
-In `arch/riscv/trap.S`, `user_enter` saves the shell registers on the kernel
-stack and stores that stack pointer in `sscratch`. It sets `sepc` to the
+In `arch/riscv/trap.S`, `user_enter` saves the shell registers on the process’s
+kernel stack and stores the context pointer in `sscratch`. It sets `sepc` to the
 program entry, clears `sstatus.SPP`, selects a separate 4 KiB stack and
 executes `sret`. On a user trap, the CPU enters Supervisor mode and the
 entry code swaps back to the kernel stack before saving registers.
@@ -118,18 +118,36 @@ leaves. The kernel, trap entry, kernel stack, page pool and UART use
 supervisor-only identity mappings. Five pages stay allocated for the root
 and two pairs of lower-level tables. This leaves 251 pages free at boot.
 
-The shell runs one program at a time in a shared page table. For each run,
-`user_run` maps user code read/execute, constants read-only, and fresh
-zeroed data and stack pages read/write without execute permission. It
-leaves a guard page unmapped between data and stack. On exit, breakpoint
-or fault, the kernel removes the user mappings and executes `sfence.vma`
-before releasing the two temporary pages. Separate process address spaces
-come in milestone 9.
+Each process has a private Sv39 root. Its user code and constants map the
+same physical image as other processes, with read/execute and read-only
+permissions respectively. The writable user data and stack pages are
+private, zeroed and non-executable. A guard page separates them.
 
 Run `data` and expect status 0. Then try `writecode`, `kernel` and
 `unmapped` separately. Each report gives the faulting memory address
 (`stval`) and instruction address (`sepc`). Check `mem` after each run.
 The free count should match the count before the command.
+
+## Follow a process through the table
+
+The kernel shell launches one program at a time through `user_run` in
+`kernel/process.c`. Each of eight slots follows this lifecycle.
+
+1. `process_create` assigns a PID and prepares a READY process. Each slot
+   currently uses five page-table pages, one user data page, one user
+   stack page and one kernel stack page.
+2. `process_run` marks it RUNNING, switches `satp`, flushes translations,
+   and enters User mode. The top of its kernel stack holds the saved
+   supervisor context and user trap frame. Slot zero holds the user PC.
+3. An exit, breakpoint or fault returns to the shell continuation. The
+   kernel restores its own page table and records the EXITED state and
+   status. The address space stays alive until `process_reap` frees the
+   private pages and returns the slot to UNUSED.
+
+The diagnostic boot in `make test` exercises all eight slots twice. Each
+program writes a PID-dependent value at the same virtual address. The
+test checks all eight physical pages before cleanup, rejects a ninth
+creation and verifies recovery from a partially allocated address space.
 
 ## Investigate a supervisor breakpoint
 
@@ -173,4 +191,4 @@ written under `build/`.
 | --- | --- |
 | `kernel.log` | Page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
-| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. |
+| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it runs the process tests. |

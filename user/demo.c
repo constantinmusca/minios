@@ -67,3 +67,11 @@ void user_unmapped(void)
     (void)__user_guard[0];
     exit(1);
 }
+
+// The process test seeds word 1 through each page's supervisor mapping.
+// All instances write the same virtual address from User mode.
+void user_store(void)
+{
+    __user_data[0] = __user_data[1] + 100;
+    exit(0);
+}

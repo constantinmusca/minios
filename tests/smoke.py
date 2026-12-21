@@ -133,4 +133,6 @@ print(f"Breakpoint passed, sepc matches ebreak at {pc:#x}")
 output = boot(pages_elf)
 if "\nK\nPage tests passed\n" not in output or "Fatal" in output:
     sys.exit("Page tests failed, see build/pages.log")
-print("Page allocation tests passed")
+if "\nProcess tests passed\nMiniOS ready\n" not in output:
+    sys.exit("Process tests failed, see build/pages.log")
+print("Page allocation, process isolation, exhaustion and cleanup passed")

@@ -1,4 +1,6 @@
 #include "pages.h"
+#include "process.h"
+#include "user.h"
 #include "uart.h"
 
 extern uint8_t __pages_start[], __pages_end[];
@@ -54,4 +56,53 @@ void test_pages(void)
     CHECK(!page_free(pages[0]));
     CHECK(pages_free_count() == 256);
     uart_puts("Page tests passed\n");
+}
+
+void test_processes(void)
+{
+    size_t baseline = pages_free_count();
+    void *held[PAGE_COUNT];
+    size_t count = 0;
+    // Leave enough memory for only a partial translation tree.
+    while (pages_free_count() > 6) {
+        held[count] = page_alloc();
+        CHECK(held[count] != NULL);
+        ++count;
+    }
+    CHECK(!process_create(user_store));
+    CHECK(pages_free_count() == 6);
+    while (count)
+        CHECK(page_free(held[--count]));
+
+    uint64_t last_pid = 0;
+    for (unsigned round = 0; round < 2; ++round) {
+        struct process *slots[PROCESS_LIMIT];
+        for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+            struct process *p = slots[i] = process_create(user_store);
+            CHECK(p && p->state == READY && p->pid > last_pid);
+            last_pid = p->pid;
+            CHECK(p->space.data[0] == 0);
+            p->space.data[1] = p->pid;
+            CHECK(!process_reap(p));
+        }
+        size_t full = pages_free_count();
+        CHECK(full > 0 && !process_create(user_store));
+        CHECK(pages_free_count() == full);
+
+        for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+            struct process *p = slots[i];
+            CHECK(process_run(p));
+            CHECK(p->state == EXITED && p->exit_status == 0);
+            CHECK(!process_run(p));
+        }
+        // Keep every address space alive until all writers have finished.
+        for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+            struct process *p = slots[i];
+            CHECK(p->space.data[0] == p->pid + 100);
+            CHECK(process_reap(p));
+            CHECK(!process_reap(p));
+        }
+        CHECK(pages_free_count() == baseline);
+    }
+    uart_puts("Process tests passed\n");
 }

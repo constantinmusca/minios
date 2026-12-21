@@ -2,7 +2,7 @@
     .equ SPP, 0x100
     .equ SPIE, 0x20
 
-    # One 8-byte slot per register. Slot x0 is unused.
+    # One 8-byte slot per register. Slot x0 holds sepc on user traps.
     .macro save_regs
     addi sp, sp, -256
     sd t0, 40(sp)
@@ -77,17 +77,22 @@
     .globl user_enter
     .type user_enter, @function
 user_enter:
-    # Preserve the shell continuation on its own stack. No interrupts may
-    # arrive while sscratch is being repurposed for the user transition.
+    # a0 points just past the process kernel stack. The top two frames
+    # hold the supervisor continuation and the initial user registers.
     csrci sstatus, 2
+    mv t1, sp
+    mv sp, a0
     save_regs
+    sd t1, 16(sp)                # restore the original caller stack on exit
     csrw sscratch, sp
-    csrw sepc, a0
+    addi sp, sp, -256
+    ld t0, 0(sp)
+    csrw sepc, t0
     li t0, SPP
     csrc sstatus, t0
     li t0, SPIE
     csrs sstatus, t0
-    la sp, __user_stack_top
+    restore_regs
     sret
     .size user_enter, . - user_enter
 
@@ -107,6 +112,8 @@ trap_entry:
     csrrw t0, sscratch, zero
     sd t0, 16(sp)                # replace slot x2 with the actual user sp
 
+    csrr t0, sepc
+    sd t0, 0(sp)
 .Ldispatch:
     csrr a0, scause
     csrr a1, sepc
@@ -120,6 +127,8 @@ trap_entry:
     csrr t0, sstatus
     andi t0, t0, SPP
     bnez t0, .Lresume
+    ld t0, 0(sp)                 # syscall dispatch may advance the user PC
+    csrw sepc, t0
     addi t0, sp, 256
     csrw sscratch, t0
 .Lresume:

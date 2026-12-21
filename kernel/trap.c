@@ -29,7 +29,7 @@ static int user_syscall(uint64_t *regs, uint64_t pc)
     }
 
     // ECALL is always four bytes, even with compressed instructions enabled.
-    __asm__ volatile ("csrw sepc, %0" :: "r"(pc + 4));
+    regs[0] = pc + 4; // User frame slot zero holds the return PC.
     return 0;
 }
 

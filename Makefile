@@ -4,7 +4,7 @@ KERNEL := build/kernel.elf
 BREAKPOINT := build/breakpoint.elf
 PAGES := build/pages.elf
 SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/timer.c build/demo.o build/lib.o \
-           kernel/vm.c kernel/main.c kernel/uart.c kernel/trap.c kernel/pages.c kernel/shell.c
+           kernel/process.c kernel/vm.c kernel/main.c kernel/uart.c kernel/trap.c kernel/pages.c kernel/shell.c
 FLAGS := --target=riscv64-unknown-elf -march=rv64imac -mabi=lp64 \
          -mcmodel=medany -msmall-data-limit=0 -Iarch/riscv -ffreestanding -nostdlib \
          -Wall -Wextra -Werror -O2 -g
@@ -20,7 +20,7 @@ build/%.o: user/%.c user/lib.h arch/riscv/syscall.h arch/riscv/user.h Makefile
 $(PAGES): FLAGS += -DTEST_PAGES -Ikernel
 $(PAGES): tests/pages.c
 $(BREAKPOINT): FLAGS += -DTEST_BREAKPOINT
-$(KERNEL) $(BREAKPOINT) $(PAGES): $(SOURCES) kernel/vm.h kernel/pages.h kernel/shell.h kernel/uart.h arch/riscv/timer.h arch/riscv/user.h arch/riscv/syscall.h user/lib.h linker.ld Makefile
+$(KERNEL) $(BREAKPOINT) $(PAGES): $(SOURCES) kernel/process.h kernel/vm.h kernel/pages.h kernel/shell.h kernel/uart.h arch/riscv/timer.h arch/riscv/user.h arch/riscv/syscall.h user/lib.h linker.ld Makefile
 	mkdir -p build
 	$(CLANG) $(FLAGS) -fuse-ld=lld -Wl,-T,linker.ld $(filter %.S %.c %.o,$^) -o $@
 
