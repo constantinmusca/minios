@@ -25,12 +25,17 @@ struct process {
     void *kernel_stack;
     struct context context;
     struct frame *trap_frame;
+    unsigned ticks_left;
     long exit_status;
 };
 
 struct process *process_create(void (*entry)(void));
 bool process_run(struct process *p);
+bool schedule_round(void);
 void schedule(void);
+void process_tick(void);
+bool process_create_pair(void (*first)(void), void (*second)(void),
+                         struct process **a, struct process **b);
 bool process_pair(void (*first)(void), void (*second)(void), long results[2]);
 void process_yield(void);
 _Noreturn void process_exit(long status);

@@ -14,6 +14,7 @@ _Static_assert(sizeof(struct frame) == 256, "trap.S frame size");
 static struct process table[PROCESS_LIMIT];
 static uint64_t next_pid = 1;
 static struct process *current;
+enum { SLICE_TICKS = 2 };
 
 struct process *process_create(void (*entry)(void))
 {
@@ -51,7 +52,7 @@ struct process *process_create(void (*entry)(void))
     return NULL;
 }
 
-// Run one turn. A yielding process returns here with its syscall suspended.
+// A turn ends on a voluntary yield, a user timer preemption or exit.
 bool process_run(struct process *p)
 {
     if (current || !p || p->state != READY)
@@ -59,6 +60,7 @@ bool process_run(struct process *p)
     uintptr_t status;
     __asm__ volatile ("csrrci %0, sstatus, 2" : "=r"(status) :: "memory");
     current = p;
+    p->ticks_left = SLICE_TICKS;
     p->state = RUNNING;
     vm_activate(&p->space);
     context_switch(&scheduler, &p->context);
@@ -70,15 +72,27 @@ bool process_run(struct process *p)
 }
 
 // One turn per ready slot per pass, including the last surviving process.
+bool schedule_round(void)
+{
+    bool ran = false;
+    for (unsigned i = 0; i < PROCESS_LIMIT; ++i)
+        if (process_run(&table[i]))
+            ran = true;
+    return ran;
+}
+
 void schedule(void)
 {
-    bool ran;
-    do {
-        ran = false;
-        for (unsigned i = 0; i < PROCESS_LIMIT; ++i)
-            if (process_run(&table[i]))
-                ran = true;
-    } while (ran);
+    while (schedule_round()) {
+    }
+}
+
+// Only user-mode timer traps charge a slice. The interrupted PC stays
+// unchanged so sret retries the instruction that was about to execute.
+void process_tick(void)
+{
+    if (current && --current->ticks_left == 0)
+        process_yield();
 }
 
 void process_yield(void)
@@ -113,16 +127,26 @@ bool process_reap(struct process *p)
     return true;
 }
 
-bool process_pair(void (*first)(void), void (*second)(void), long results[2])
+bool process_create_pair(void (*first)(void), void (*second)(void),
+                         struct process **a, struct process **b)
 {
-    struct process *a = process_create(first);
-    if (!a)
+    *a = process_create(first);
+    if (!*a)
         return false;
-    struct process *b = process_create(second);
-    if (!b) {
-        release(a);
+    *b = process_create(second);
+    if (!*b) {
+        release(*a);
+        *a = NULL;
         return false;
     }
+    return true;
+}
+
+bool process_pair(void (*first)(void), void (*second)(void), long results[2])
+{
+    struct process *a, *b;
+    if (!process_create_pair(first, second, &a, &b))
+        return false;
     schedule();
     results[0] = a->exit_status;
     results[1] = b->exit_status;

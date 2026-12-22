@@ -24,6 +24,33 @@ static void run_program(void (*entry)(void))
     }
 }
 
+// Each worker has a private counter and stop flag at the same user addresses.
+// Inspect them through their physical mappings between scheduler rounds.
+static void preempt_demo(void)
+{
+    struct process *a, *b;
+    if (!process_create_pair(user_count, user_count, &a, &b)) {
+        uart_puts("cannot create process pair\n");
+        return;
+    }
+    for (unsigned round = 0; round < 3; ++round) {
+        if (round == 2)
+            a->space.data[1] = 1;
+        schedule_round();
+        uart_puts(a->state == EXITED ? "A exited" : "A ready");
+        uart_puts("  A = ");
+        uart_decimal(a->space.data[0]);
+        uart_puts("  B = ");
+        uart_decimal(b->space.data[0]);
+        uart_puts("\n");
+    }
+    b->space.data[1] = 1;
+    schedule();
+    uart_puts(a->exit_status || b->exit_status ? "worker failed\n" : "B exited\n");
+    process_reap(a);
+    process_reap(b);
+}
+
 static void execute(const char *line)
 {
     static void *held;
@@ -32,7 +59,9 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt\n");
+    } else if (equal(line, "preempt")) {
+        preempt_demo();
     } else if (equal(line, "coop")) {
         long results[2];
         if (!process_pair(user_a, user_b, results)) {

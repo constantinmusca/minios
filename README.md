@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first ten milestones of
+MiniOS is a freestanding RV64 kernel covering the first eleven milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -21,6 +21,7 @@ then press **x** to exit QEMU.
 | `mem` | Show how many of the 256 pages are free. |
 | `alloc` | Reserve one 4 KiB page and print its physical address. |
 | `free` | Release the page held by the shell. |
+| `preempt` | Watch two CPU-bound processes share the CPU without calling `yield()`. |
 | `coop` | Run two programs that take turns printing A and B. |
 | `hello` | Print a greeting and tick count from User mode, then report exit status 7. |
 | `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
@@ -58,13 +59,42 @@ supervisor timer interrupts and the global supervisor interrupt flag.
 
 On each timer interrupt, `trap_entry` saves the integer registers.
 The C handler recognizes interrupt code 5, increments the tick count
-and schedules the next deadline. Assembly restores the registers and
-uses `sret` to resume execution. The shell polls the UART with interrupts
+and schedules the next deadline. A timer trap from Supervisor mode resumes
+the interrupted kernel code. A trap from User mode also charges the running
+process one tick. When the slice expires, the scheduler can run another
+process before returning to the interrupted instruction with `sret`. The shell polls the UART with interrupts
 enabled. Type `ti`, pause for a few seconds, then finish `cks` and press
 Enter. The counter keeps advancing while you type.
 
 Ticks count delivered interrupts. Delayed handling shifts the next
 deadline, so the count is only an approximate measure of elapsed time.
+
+## Watch timer preemption
+
+Run `preempt`. Two instances of `user_count` increment private counters
+until the kernel sets their stop flags. Neither loop makes a system call.
+The shell prints snapshots between rounds. Counts vary with host speed.
+
+```text
+mini> preempt
+A ready  A = 90784397  B = 94091926
+A ready  A = 183022979  B = 186640937
+A exited  A = 183022980  B = 279556171
+B exited
+```
+
+Each turn starts with a budget of two user-mode timer interrupts, roughly
+200 ms at 10 Hz. The first turn can be shorter because the timer is already
+running. After two rounds, the shell asks A to stop. A may finish an
+increment before reading the flag. B runs for another slice, then the
+shell stops B and reclaims both processes. Check `mem` to see the original
+free count.
+
+The timer driver handles tick accounting and rearming. In `kernel/trap.c`,
+the saved `sstatus.SPP` bit tells the handler which mode was interrupted.
+Only user ticks reach `process_tick` in `kernel/process.c`. An expired
+slice uses the same context switch as a voluntary yield, leaving the
+saved user PC unchanged.
 
 ## Watch cooperative scheduling
 
@@ -81,9 +111,8 @@ mini> mem
 A and B start with local counters of 10 and 20. Each prints one letter,
 increments its counter, calls `yield()` and checks the counter on return.
 After A exits, B yields once more by itself. The shell displays their
-exit statuses and reclaims both processes. A process that never yields
-or exits can keep the CPU indefinitely. Timer interrupts still count
-ticks and resume the interrupted process.
+exit statuses and reclaims both processes. Voluntary yields end a turn
+early, even when the process has ticks left.
 
 ## Trace a user program
 
@@ -160,9 +189,9 @@ once per pass. It returns to the shell when no runnable process remains.
    stack page and one kernel stack page.
 2. `process_run` marks the slot RUNNING, switches `satp`, flushes
    translations and restores the kernel context. A fresh context enters
-   `user_enter`. A suspended context continues inside the yield syscall.
-3. On yield, the kernel advances the saved user PC past `ecall` and marks
-   the process READY. `arch/riscv/switch.S` saves the kernel return address,
+   `user_enter`. A suspended context continues inside its yield or timer trap.
+3. Yield and timer preemption both mark the process READY. Only yield
+   advances the saved user PC past `ecall`. `arch/riscv/switch.S` saves the kernel return address,
    stack pointer, callee-saved registers and supervisor status, then restores
    the scheduler context. User registers stay on the private kernel stack.
 4. Exit or a fault marks the process EXITED. The scheduler switches back
@@ -216,6 +245,6 @@ written under `build/`.
 
 | Log | Check |
 | --- | --- |
-| `kernel.log` | Page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
+| `kernel.log` | Timer preemption, cooperative scheduling, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
 | `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it runs the process tests. |

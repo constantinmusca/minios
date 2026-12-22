@@ -62,7 +62,17 @@ def shell_session(vm, log):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
-    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop")
+    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt")
+    start = int(command("ticks\n", r"(\d+)")[1])
+    counts = command("preempt\n", r"A ready  A = (\d+)  B = (\d+)\n"
+                                  r"A ready  A = (\d+)  B = (\d+)\n"
+                                  r"A exited  A = (\d+)  B = (\d+)\nB exited")
+    a1, b1, a2, b2, a3, b3 = map(int, counts.groups())
+    end = int(command("ticks\n", r"(\d+)")[1])
+    if not (0 < a1 < a2 <= a3 and 0 < b1 < b2 < b3 and end - start >= 10):
+        sys.exit(f"Expected five two-tick slices and independent progress, see {log.name}")
+    command("mem\n", "251 pages free")
+    print("Timer preemption passed, B advanced after A exited")
     for _ in range(2):
         command("coop\n", r"ABABAB\nA = 13  B = 23")
         command("mem\n", "251 pages free")

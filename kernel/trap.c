@@ -45,6 +45,9 @@ int trap_handler(uint64_t cause, uint64_t pc, uint64_t value, uint64_t status,
 {
     if (cause == SUPERVISOR_TIMER_INTERRUPT) {
         timer_interrupt();
+        // SPP records the interrupted mode. Never switch out a kernel operation.
+        if (!(status & SSTATUS_SPP))
+            process_tick();
         return 0;
     }
 

@@ -101,3 +101,12 @@ void user_b(void)
 {
     alternate('B', 20);
 }
+
+// No system calls inside the loop. Only the scheduler can give the other
+// instance a turn and set this process's private stop flag.
+void user_count(void)
+{
+    while (!__user_data[1])
+        ++__user_data[0];
+    exit(0);
+}
