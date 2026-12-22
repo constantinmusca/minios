@@ -1,4 +1,5 @@
 #include "vm.h"
+#include "plic.h"
 #include "pages.h"
 #include "uart.h"
 
@@ -78,6 +79,9 @@ static bool kernel_mappings(pte *root)
         && identity(root, __kernel_text, __kernel_rodata, R | X)
         && identity(root, __kernel_rodata, __kernel_data, R)
         && identity(root, __kernel_data, __pages_end, R | W)
+        && map(root, PLIC_PRIORITY, PLIC_PRIORITY, R | W)
+        && map(root, PLIC_ENABLE, PLIC_ENABLE, R | W)
+        && map(root, PLIC_CONTEXT, PLIC_CONTEXT, R | W)
         && map(root, 0x10000000, 0x10000000, R | W);
 }
 

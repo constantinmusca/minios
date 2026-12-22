@@ -119,5 +119,14 @@ void test_processes(void)
     CHECK(a->exit_status == 13 && b->exit_status == 23 && c->exit_status == 23);
     CHECK(process_reap(a) && process_reap(b) && process_reap(c));
     CHECK(pages_free_count() == baseline);
-    uart_puts("\nProcess tests passed\n");
+    CHECK(process_create_pair(user_reader, user_reader, &a, &b));
+    CHECK(schedule_round());
+    CHECK(a->state == BLOCKED && b->state == BLOCKED);
+    uart_puts("\nReaders blocked\n");
+    schedule();
+    CHECK(a->exit_status == 'X' && b->exit_status == 'Y');
+    CHECK(a->wakeups == 1 && b->wakeups == 1);
+    CHECK(process_reap(a) && process_reap(b));
+    CHECK(pages_free_count() == baseline);
+    uart_puts("Process tests passed\n");
 }

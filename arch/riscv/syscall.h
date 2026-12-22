@@ -6,4 +6,6 @@ enum {
     SYS_TICKS = 2,
     SYS_EXIT = 3,
     SYS_YIELD = 4,
+    SYS_GETCHAR = 5,
+    SYS_DEMO_INCREMENT = 6,
 };

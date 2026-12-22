@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "sync.h"
 #include "process.h"
 #include "user.h"
 #include "pages.h"
@@ -51,6 +52,56 @@ static void preempt_demo(void)
     process_reap(b);
 }
 
+static void sync_demo(void)
+{
+    for (unsigned locked = 0; locked <= 1; ++locked) {
+        struct process *a, *b;
+        if (!process_create_pair(user_increment, user_increment, &a, &b)) {
+            uart_puts("cannot create process pair\n");
+            return;
+        }
+        counter_reset();
+        a->space.data[0] = b->space.data[0] = locked;
+        schedule();
+        uart_puts(locked ? "semaphore = " : "unlocked = ");
+        uart_decimal(counter_value());
+        uart_puts(" of 2, wakeups = ");
+        uart_decimal(a->wakeups + b->wakeups);
+        uart_puts("\n");
+        process_reap(a);
+        process_reap(b);
+    }
+}
+
+static void read_demo(void)
+{
+    struct process *worker, *reader;
+    if (!process_create_pair(user_count, user_reader, &worker, &reader)) {
+        uart_puts("cannot create process pair\n");
+        return;
+    }
+    // A byte sent with the command can arrive during the first worker slice.
+    schedule_round();
+    if (reader->state == BLOCKED) {
+        uart_puts("counter = ");
+        uart_decimal(worker->space.data[0]);
+        uart_puts("\nreader blocked, type one key\n");
+    }
+    while (reader->state != EXITED)
+        schedule_round();
+    worker->space.data[1] = 1;
+    schedule();
+    uart_puts("byte = ");
+    uart_decimal(reader->exit_status);
+    uart_puts(", wakeups = ");
+    uart_decimal(reader->wakeups);
+    uart_puts(", counter = ");
+    uart_decimal(worker->space.data[0]);
+    uart_puts("\n");
+    process_reap(worker);
+    process_reap(reader);
+}
+
 static void execute(const char *line)
 {
     static void *held;
@@ -59,7 +110,11 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt  sync  read\n");
+    } else if (equal(line, "sync")) {
+        sync_demo();
+    } else if (equal(line, "read")) {
+        read_demo();
     } else if (equal(line, "preempt")) {
         preempt_demo();
     } else if (equal(line, "coop")) {

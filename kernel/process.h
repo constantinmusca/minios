@@ -3,7 +3,7 @@
 #include "vm.h"
 
 enum { PROCESS_LIMIT = 8 };
-enum process_state { UNUSED, READY, RUNNING, EXITED };
+enum process_state { UNUSED, READY, RUNNING, BLOCKED, EXITED };
 
 // Matches save_regs in trap.S. Slot zero stores the user PC.
 struct frame {
@@ -25,6 +25,8 @@ struct process {
     void *kernel_stack;
     struct context context;
     struct frame *trap_frame;
+    struct process *wait_next;
+    unsigned wakeups;
     unsigned ticks_left;
     long exit_status;
 };
@@ -33,6 +35,7 @@ struct process *process_create(void (*entry)(void));
 bool process_run(struct process *p);
 bool schedule_round(void);
 void schedule(void);
+bool process_active(void);
 void process_tick(void);
 bool process_create_pair(void (*first)(void), void (*second)(void),
                          struct process **a, struct process **b);

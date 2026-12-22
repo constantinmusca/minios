@@ -14,6 +14,7 @@ void kmain(void)
     test_pages();
 #endif
     vm_init();
+    uart_init();
     timer_start();
 #ifdef TEST_PAGES
     extern void test_processes(void);

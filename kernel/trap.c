@@ -1,5 +1,6 @@
 #include "syscall.h"
 #include "process.h"
+#include "sync.h"
 #include "timer.h"
 #include "uart.h"
 
@@ -17,6 +18,12 @@ static int user_syscall(uint64_t *regs, uint64_t pc)
         if (regs[REG_A0] == '\n')
             uart_putc('\r');
         uart_putc(regs[REG_A0]);
+        break;
+    case SYS_GETCHAR:
+        regs[REG_A0] = (unsigned char)uart_getc();
+        break;
+    case SYS_DEMO_INCREMENT:
+        regs[REG_A0] = counter_increment(regs[REG_A0] != 0);
         break;
     case SYS_TICKS:
         regs[REG_A0] = timer_ticks();
@@ -43,6 +50,10 @@ static int user_syscall(uint64_t *regs, uint64_t pc)
 int trap_handler(uint64_t cause, uint64_t pc, uint64_t value, uint64_t status,
                  uint64_t *regs)
 {
+    if (cause == ((1ULL << 63) | 9)) {
+        uart_interrupt();
+        return 0;
+    }
     if (cause == SUPERVISOR_TIMER_INTERRUPT) {
         timer_interrupt();
         // SPP records the interrupted mode. Never switch out a kernel operation.

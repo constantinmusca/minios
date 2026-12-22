@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first eleven milestones of
+MiniOS is a freestanding RV64 kernel covering the first twelve milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -21,6 +21,8 @@ then press **x** to exit QEMU.
 | `mem` | Show how many of the 256 pages are free. |
 | `alloc` | Reserve one 4 KiB page and print its physical address. |
 | `free` | Release the page held by the shell. |
+| `sync` | Compare two increments with and without a sleeping semaphore. |
+| `read` | Read one byte while another process counts. Type one key when prompted. |
 | `preempt` | Watch two CPU-bound processes share the CPU without calling `yield()`. |
 | `coop` | Run two programs that take turns printing A and B. |
 | `hello` | Print a greeting and tick count from User mode, then report exit status 7. |
@@ -31,8 +33,8 @@ then press **x** to exit QEMU.
 | `kernel` | Attempt to read supervisor code from User mode. |
 | `unmapped` | Attempt to read the guard page below the user stack. |
 
-Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 251 to
-250 and back. The shell can hold one page at a time. A second allocation
+Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 249 to
+248 and back. The shell can hold one page at a time. A second allocation
 or a release with no page held leaves the count unchanged.
 
 Enter commands in lowercase without arguments. Backspace and Delete erase
@@ -62,12 +64,36 @@ The C handler recognizes interrupt code 5, increments the tick count
 and schedules the next deadline. A timer trap from Supervisor mode resumes
 the interrupted kernel code. A trap from User mode also charges the running
 process one tick. When the slice expires, the scheduler can run another
-process before returning to the interrupted instruction with `sret`. The shell polls the UART with interrupts
-enabled. Type `ti`, pause for a few seconds, then finish `cks` and press
+process before returning to the interrupted instruction with `sret`. The shell waits for UART receive interrupts. Type `ti`, pause for a few seconds, then finish `cks` and press
 Enter. The counter keeps advancing while you type.
 
 Ticks count delivered interrupts. Delayed handling shifts the next
 deadline, so the count is only an approximate measure of elapsed time.
+
+## Observe a lost update and a blocked reader
+
+Run `sync`. Two processes each read the same kernel counter, yield, and
+write their snapshot plus one. Both read zero in the first run. In the
+second, the first process holds a one-permit semaphore across the yield.
+The second sleeps until the first hands it the permit.
+
+```text
+mini> sync
+unlocked = 1 of 2, wakeups = 0
+semaphore = 2 of 2, wakeups = 1
+```
+
+Run `read`, wait for the blocked message and press **Q** without Enter.
+Expect byte 81, one wakeup and a larger worker count. A byte already
+buffered at the time of the read needs zero wakeups.
+
+On QEMU virt, UART interrupt 10 reaches hart 0 through the PLIC supervisor
+context. The handler drains incoming bytes into a 256-byte ring, waking
+one queued reader per byte. It pauses receive interrupts while full.
+The shell uses `wfi` when idle. A user reader sleeps in a FIFO queue
+so the scheduler can run other tasks. On this single hart, masking
+interrupts across the empty check and queue insertion prevents a lost
+wakeup. Transmit still waits for the UART to accept each byte.
 
 ## Watch timer preemption
 
@@ -105,7 +131,7 @@ mini> coop
 ABABAB
 A = 13  B = 23
 mini> mem
-251 pages free
+249 pages free
 ```
 
 A and B start with local counters of 10 and 20. Each prints one letter,
@@ -152,6 +178,8 @@ pointers cross this interface.
 | 2 | `ticks()` | Return the 64-bit timer interrupt count. |
 | 3 | `exit(status)` | End the run and return the low eight bits of the status to the shell. |
 | 4 | `yield()` | Give up the current turn and resume after the call on the next turn. |
+| 5 | `getchar()` | Block until one input byte is available. |
+| 6 | Demo increment | Yield between reading and writing the shared counter, optionally holding a semaphore. |
 
 The demo first checks that unknown call 999 returns -1. It exits with
 status 1 if that check fails. Status 7 demonstrates a successful nonzero
@@ -165,9 +193,9 @@ use a separate firmware path.
 ## Explore Sv39 paging
 
 In `kernel/vm.c`, `vm_init` builds three levels of page tables with 4 KiB
-leaves. The kernel, trap entry, kernel stack, page pool and UART use
-supervisor-only identity mappings. Five pages stay allocated for the root
-and two pairs of lower-level tables. This leaves 251 pages free at boot.
+leaves. The kernel, trap entry, kernel stack, page pool, UART and PLIC use
+supervisor-only identity mappings. Seven pages stay allocated for the root
+and lower-level tables. This leaves 249 pages free at boot.
 
 Each process has a private Sv39 root. Its user code and constants map the
 same physical image as other processes, with read/execute and read-only
@@ -182,10 +210,11 @@ The free count should match the count before the command.
 ## Follow a process through the table
 
 The round-robin scheduler in `kernel/process.c` visits each READY slot
-once per pass. It returns to the shell when no runnable process remains.
+once per pass. If only BLOCKED slots remain, it waits for an interrupt.
+A wakeup moves one waiter back to READY.
 
 1. `process_create` assigns a PID and prepares a READY process. Each slot
-   currently uses five page-table pages, one user data page, one user
+   currently uses seven page-table pages, one user data page, one user
    stack page and one kernel stack page.
 2. `process_run` marks the slot RUNNING, switches `satp`, flushes
    translations and restores the kernel context. A fresh context enters
@@ -240,11 +269,11 @@ in `kernel/pages.h` from the main loop, outside interrupt handlers.
 ## Run the tests
 
 Run `make test` with Python 3, llvm-nm and llvm-objdump. The shell session has a
-10-second timeout. Each diagnostic boot runs for two seconds. Logs are
+10-second timeout. The reader test also has a 10-second timeout. The breakpoint boot runs for two seconds. Logs are
 written under `build/`.
 
 | Log | Check |
 | --- | --- |
 | `kernel.log` | Timer preemption, cooperative scheduling, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
-| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it runs the process tests. |
+| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it tests processes and wakes two blocked readers with X and Y. |

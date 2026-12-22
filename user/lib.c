@@ -29,3 +29,8 @@ void yield(void)
 {
     user_call(SYS_YIELD, 0);
 }
+
+int getchar(void)
+{
+    return user_call(SYS_GETCHAR, 0);
+}

@@ -1,4 +1,6 @@
 #include "process.h"
+#include "irq.h"
+#include "sync.h"
 #include "pages.h"
 #include "user.h"
 #include "uart.h"
@@ -44,6 +46,7 @@ struct process *process_create(void (*entry)(void))
             words[j] = 0;
         p->trap_frame->pc = (uintptr_t)entry;
         p->trap_frame->sp = (uintptr_t)__user_stack_top;
+        p->wakeups = 0;
         p->pid = next_pid++;
         p->exit_status = 0;
         p->state = READY;
@@ -52,13 +55,12 @@ struct process *process_create(void (*entry)(void))
     return NULL;
 }
 
-// A turn ends on a voluntary yield, a user timer preemption or exit.
+// A turn ends on yield, preemption, blocking or exit.
 bool process_run(struct process *p)
 {
     if (current || !p || p->state != READY)
         return false;
-    uintptr_t status;
-    __asm__ volatile ("csrrci %0, sstatus, 2" : "=r"(status) :: "memory");
+    uintptr_t status = irq_save();
     current = p;
     p->ticks_left = SLICE_TICKS;
     p->state = RUNNING;
@@ -66,8 +68,7 @@ bool process_run(struct process *p)
     context_switch(&scheduler, &p->context);
     vm_kernel();
     current = NULL;
-    if (status & 2)
-        __asm__ volatile ("csrsi sstatus, 2" ::: "memory");
+    irq_restore(status);
     return true;
 }
 
@@ -83,8 +84,54 @@ bool schedule_round(void)
 
 void schedule(void)
 {
-    while (schedule_round()) {
+    for (;;) {
+        if (schedule_round())
+            continue;
+
+        // A reader may have woken after the scan passed its slot.
+        uintptr_t status = irq_save();
+        bool ready = false, blocked = false;
+        for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+            ready |= table[i].state == READY;
+            blocked |= table[i].state == BLOCKED;
+        }
+        if (!ready && blocked)
+            irq_wait();
+        irq_restore(status);
+        if (!ready && !blocked)
+            return;
     }
+}
+
+bool process_active(void)
+{
+    return current != NULL;
+}
+
+void wait_sleep(struct wait_queue *q)
+{
+    current->wait_next = NULL;
+    if (q->tail)
+        q->tail->wait_next = current;
+    else
+        q->head = current;
+    q->tail = current;
+    current->state = BLOCKED;
+    context_switch(&current->context, &scheduler);
+}
+
+int wait_wake_one(struct wait_queue *q)
+{
+    struct process *p = q->head;
+    if (!p)
+        return 0;
+    q->head = p->wait_next;
+    if (!q->head)
+        q->tail = NULL;
+    p->wait_next = NULL;
+    ++p->wakeups;
+    p->state = READY;
+    return 1;
 }
 
 // Only user-mode timer traps charge a slice. The interrupted PC stays

@@ -1,5 +1,6 @@
 #include "user.h"
 #include "lib.h"
+#include "syscall.h"
 
 void user_demo(void)
 {
@@ -109,4 +110,14 @@ void user_count(void)
     while (!__user_data[1])
         ++__user_data[0];
     exit(0);
+}
+
+void user_reader(void)
+{
+    exit(getchar());
+}
+
+void user_increment(void)
+{
+    exit(user_call(SYS_DEMO_INCREMENT, __user_data[0]));
 }
