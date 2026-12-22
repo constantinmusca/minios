@@ -5,4 +5,5 @@ enum {
     SYS_PUTCHAR = 1,
     SYS_TICKS = 2,
     SYS_EXIT = 3,
+    SYS_YIELD = 4,
 };

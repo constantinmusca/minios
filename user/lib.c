@@ -24,3 +24,8 @@ _Noreturn void exit(int status)
     user_call(SYS_EXIT, status);
     __builtin_unreachable();
 }
+
+void yield(void)
+{
+    user_call(SYS_YIELD, 0);
+}

@@ -3,6 +3,8 @@
 // Called by the supervisor shell with interrupts enabled.
 // Returns an 8-bit exit status or -1 for a fault or breakpoint.
 long user_run(void (*entry)(void));
+void user_a(void);
+void user_b(void);
 void user_store(void);
 void user_data(void);
 void user_write_code(void);

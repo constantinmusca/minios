@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first nine milestones of
+MiniOS is a freestanding RV64 kernel covering the first ten milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -21,6 +21,7 @@ then press **x** to exit QEMU.
 | `mem` | Show how many of the 256 pages are free. |
 | `alloc` | Reserve one 4 KiB page and print its physical address. |
 | `free` | Release the page held by the shell. |
+| `coop` | Run two programs that take turns printing A and B. |
 | `hello` | Print a greeting and tick count from User mode, then report exit status 7. |
 | `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
 | `fault` | Attempt a privileged register read in User mode and report the fault. |
@@ -65,19 +66,39 @@ Enter. The counter keeps advancing while you type.
 Ticks count delivered interrupts. Delayed handling shifts the next
 deadline, so the count is only an approximate measure of elapsed time.
 
+## Watch cooperative scheduling
+
+Run `coop` followed by `mem` with no shell page held.
+
+```text
+mini> coop
+ABABAB
+A = 13  B = 23
+mini> mem
+251 pages free
+```
+
+A and B start with local counters of 10 and 20. Each prints one letter,
+increments its counter, calls `yield()` and checks the counter on return.
+After A exits, B yields once more by itself. The shell displays their
+exit statuses and reclaims both processes. A process that never yields
+or exits can keep the CPU indefinitely. Timer interrupts still count
+ticks and resume the interrupted process.
+
 ## Trace a user program
 
 Run `user`, then `fault`, then `mem`. Both programs return to the shell.
 In `make inspect`, compare the reported fault address to the instruction
 that reads `sstatus` in `user_fault`.
 
-In `arch/riscv/trap.S`, `user_enter` saves the shell registers on the process’s
-kernel stack and stores the context pointer in `sscratch`. It sets `sepc` to the
+In `arch/riscv/trap.S`, `user_enter` starts on the new process’s kernel
+stack and stores its top in `sscratch`. It sets `sepc` to the
 program entry, clears `sstatus.SPP`, selects a separate 4 KiB stack and
 executes `sret`. On a user trap, the CPU enters Supervisor mode and the
 entry code swaps back to the kernel stack before saving registers.
 Timer interrupts and returning system calls resume the user program.
-A breakpoint, fault or explicit exit restores the shell. In Supervisor mode, zero in `sscratch` tells the
+A breakpoint, fault or explicit exit returns to the scheduler.
+In Supervisor mode, zero in `sscratch` tells the
 trap entry to keep the current kernel stack.
 
 ## Try the system calls
@@ -101,6 +122,7 @@ pointers cross this interface.
 | 1 | `putchar(c)` | Print and return the low byte of `c`. |
 | 2 | `ticks()` | Return the 64-bit timer interrupt count. |
 | 3 | `exit(status)` | End the run and return the low eight bits of the status to the shell. |
+| 4 | `yield()` | Give up the current turn and resume after the call on the next turn. |
 
 The demo first checks that unknown call 999 returns -1. It exits with
 status 1 if that check fails. Status 7 demonstrates a successful nonzero
@@ -130,24 +152,29 @@ The free count should match the count before the command.
 
 ## Follow a process through the table
 
-The kernel shell launches one program at a time through `user_run` in
-`kernel/process.c`. Each of eight slots follows this lifecycle.
+The round-robin scheduler in `kernel/process.c` visits each READY slot
+once per pass. It returns to the shell when no runnable process remains.
 
 1. `process_create` assigns a PID and prepares a READY process. Each slot
    currently uses five page-table pages, one user data page, one user
    stack page and one kernel stack page.
-2. `process_run` marks it RUNNING, switches `satp`, flushes translations,
-   and enters User mode. The top of its kernel stack holds the saved
-   supervisor context and user trap frame. Slot zero holds the user PC.
-3. An exit, breakpoint or fault returns to the shell continuation. The
-   kernel restores its own page table and records the EXITED state and
-   status. The address space stays alive until `process_reap` frees the
-   private pages and returns the slot to UNUSED.
+2. `process_run` marks the slot RUNNING, switches `satp`, flushes
+   translations and restores the kernel context. A fresh context enters
+   `user_enter`. A suspended context continues inside the yield syscall.
+3. On yield, the kernel advances the saved user PC past `ecall` and marks
+   the process READY. `arch/riscv/switch.S` saves the kernel return address,
+   stack pointer, callee-saved registers and supervisor status, then restores
+   the scheduler context. User registers stay on the private kernel stack.
+4. Exit or a fault marks the process EXITED. The scheduler switches back
+   to the kernel page table before another process runs. The caller reads
+   the status and calls `process_reap` to release the slot and pages.
 
 The diagnostic boot in `make test` exercises all eight slots twice. Each
 program writes a PID-dependent value at the same virtual address. The
 test checks all eight physical pages before cleanup, rejects a ninth
 creation and verifies recovery from a partially allocated address space.
+It also tests rollback when the second launch fails and checks three
+programs producing `ABBABBABB` in round-robin order.
 
 ## Investigate a supervisor breakpoint
 

@@ -3,7 +3,7 @@ QEMU ?= qemu-system-riscv64
 KERNEL := build/kernel.elf
 BREAKPOINT := build/breakpoint.elf
 PAGES := build/pages.elf
-SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/timer.c build/demo.o build/lib.o \
+SOURCES := arch/riscv/boot.S arch/riscv/trap.S arch/riscv/switch.S arch/riscv/timer.c build/demo.o build/lib.o \
            kernel/process.c kernel/vm.c kernel/main.c kernel/uart.c kernel/trap.c kernel/pages.c kernel/shell.c
 FLAGS := --target=riscv64-unknown-elf -march=rv64imac -mabi=lp64 \
          -mcmodel=medany -msmall-data-limit=0 -Iarch/riscv -ffreestanding -nostdlib \

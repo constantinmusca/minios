@@ -71,6 +71,12 @@ void test_processes(void)
     }
     CHECK(!process_create(user_store));
     CHECK(pages_free_count() == 6);
+    // Allow one complete process but only a partial second address space.
+    while (pages_free_count() < 14)
+        CHECK(page_free(held[--count]));
+    long results[2];
+    CHECK(!process_pair(user_a, user_b, results));
+    CHECK(pages_free_count() == 14);
     while (count)
         CHECK(page_free(held[--count]));
 
@@ -104,5 +110,14 @@ void test_processes(void)
         }
         CHECK(pages_free_count() == baseline);
     }
-    uart_puts("Process tests passed\n");
+    // Exercise a full round with more than two runnable slots.
+    struct process *a = process_create(user_a);
+    struct process *b = process_create(user_b);
+    struct process *c = process_create(user_b);
+    CHECK(a && b && c);
+    schedule();
+    CHECK(a->exit_status == 13 && b->exit_status == 23 && c->exit_status == 23);
+    CHECK(process_reap(a) && process_reap(b) && process_reap(c));
+    CHECK(pages_free_count() == baseline);
+    uart_puts("\nProcess tests passed\n");
 }

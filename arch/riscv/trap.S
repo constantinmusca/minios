@@ -77,15 +77,9 @@
     .globl user_enter
     .type user_enter, @function
 user_enter:
-    # a0 points just past the process kernel stack. The top two frames
-    # hold the supervisor continuation and the initial user registers.
-    csrci sstatus, 2
-    mv t1, sp
-    mv sp, a0
-    save_regs
-    sd t1, 16(sp)                # restore the original caller stack on exit
-    csrw sscratch, sp
-    addi sp, sp, -256
+    # First dispatch starts with sp pointing at the initial user frame.
+    addi t0, sp, 256
+    csrw sscratch, t0
     ld t0, 0(sp)
     csrw sepc, t0
     li t0, SPP
@@ -136,13 +130,6 @@ trap_entry:
     sret
 
 .Lfinish_user:
-    # Return the exit status from the user frame to the saved shell frame.
-    ld t0, 80(sp)                # user a0
-    addi sp, sp, 256
-    sd t0, 80(sp)                # kernel a0, restored by .Lresume
-    ld t0, 8(sp)                 # saved kernel ra
-    csrw sepc, t0
-    li t0, SPP | SPIE
-    csrs sstatus, t0
-    j .Lresume
+    ld a0, 80(sp)                # saved exit status or -1 on a fault
+    call process_exit            # switches back to the scheduler forever
     .size trap_entry, . - trap_entry

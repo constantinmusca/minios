@@ -13,16 +13,25 @@ struct frame {
     uint64_t rest[29];
 };
 
+// Callee-saved kernel registers and trap return state, matching switch.S.
+struct context {
+    uint64_t ra, sp, saved[12], status;
+};
+
 struct process {
     uint64_t pid;
     enum process_state state;
     struct address_space space;
     void *kernel_stack;
-    struct frame *context;
+    struct context context;
     struct frame *trap_frame;
     long exit_status;
 };
 
 struct process *process_create(void (*entry)(void));
 bool process_run(struct process *p);
+void schedule(void);
+bool process_pair(void (*first)(void), void (*second)(void), long results[2]);
+void process_yield(void);
+_Noreturn void process_exit(long status);
 bool process_reap(struct process *p);

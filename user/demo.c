@@ -75,3 +75,29 @@ void user_store(void)
     __user_data[0] = __user_data[1] + 100;
     exit(0);
 }
+
+// Different starting values make a swapped or shared stack observable.
+static void alternate(char letter, unsigned start)
+{
+    volatile unsigned counter = start;
+    for (unsigned i = 0; i < 3; ++i) {
+        putchar(letter);
+        ++counter;
+        yield();
+        if (counter != start + i + 1)
+            exit(1);
+    }
+    if (letter == 'B')
+        yield(); // A has exited. B must still be scheduled again.
+    exit(counter);
+}
+
+void user_a(void)
+{
+    alternate('A', 10);
+}
+
+void user_b(void)
+{
+    alternate('B', 20);
+}

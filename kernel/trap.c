@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "process.h"
 #include "timer.h"
 #include "uart.h"
 
@@ -20,6 +21,11 @@ static int user_syscall(uint64_t *regs, uint64_t pc)
     case SYS_TICKS:
         regs[REG_A0] = timer_ticks();
         break;
+    case SYS_YIELD:
+        regs[REG_A0] = 0;
+        regs[0] = pc + 4;
+        process_yield();
+        return 0;
     case SYS_EXIT:
         regs[REG_A0] &= 0xff;
         return 1;

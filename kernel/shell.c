@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "process.h"
 #include "user.h"
 #include "pages.h"
 #include "timer.h"
@@ -31,7 +32,23 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop\n");
+    } else if (equal(line, "coop")) {
+        long results[2];
+        if (!process_pair(user_a, user_b, results)) {
+            uart_puts("cannot create process pair\n");
+            return;
+        }
+        uart_puts("\n");
+        if (results[0] < 0 || results[1] < 0) {
+            uart_puts("process fault\n");
+            return;
+        }
+        uart_puts("A = ");
+        uart_decimal(results[0]);
+        uart_puts("  B = ");
+        uart_decimal(results[1]);
+        uart_puts("\n");
     } else if (equal(line, "hello")) {
         run_program(user_hello);
     } else if (equal(line, "data")) {

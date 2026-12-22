@@ -4,7 +4,11 @@
 #include "uart.h"
 
 extern char __user_stack_top[];
-extern long user_enter(struct frame *stack_top);
+extern void user_enter(void);
+extern void context_switch(struct context *out, const struct context *in);
+
+_Static_assert(sizeof(struct context) == 120, "switch.S context size");
+static struct context scheduler;
 
 _Static_assert(sizeof(struct frame) == 256, "trap.S frame size");
 static struct process table[PROCESS_LIMIT];
@@ -30,8 +34,10 @@ struct process *process_create(void (*entry)(void))
 
         // A fresh user frame must not expose stale registers from the shell.
         struct frame *top = (struct frame *)((char *)p->kernel_stack + PAGE_SIZE);
-        p->context = top - 1;
-        p->trap_frame = top - 2;
+        p->trap_frame = top - 1;
+        p->context.ra = (uintptr_t)user_enter;
+        p->context.sp = (uintptr_t)p->trap_frame;
+        p->context.status = 0; // user_enter sets SPIE and clears SPP
         volatile uint64_t *words = (uint64_t *)p->trap_frame;
         for (size_t j = 0; j < sizeof(struct frame) / sizeof(*words); ++j)
             words[j] = 0;
@@ -45,31 +51,83 @@ struct process *process_create(void (*entry)(void))
     return NULL;
 }
 
+// Run one turn. A yielding process returns here with its syscall suspended.
 bool process_run(struct process *p)
 {
     if (current || !p || p->state != READY)
         return false;
+    uintptr_t status;
+    __asm__ volatile ("csrrci %0, sstatus, 2" : "=r"(status) :: "memory");
     current = p;
     p->state = RUNNING;
     vm_activate(&p->space);
-    p->exit_status = user_enter(p->context + 1);
+    context_switch(&scheduler, &p->context);
     vm_kernel();
-    p->state = EXITED;
     current = NULL;
+    if (status & 2)
+        __asm__ volatile ("csrsi sstatus, 2" ::: "memory");
     return true;
+}
+
+// One turn per ready slot per pass, including the last surviving process.
+void schedule(void)
+{
+    bool ran;
+    do {
+        ran = false;
+        for (unsigned i = 0; i < PROCESS_LIMIT; ++i)
+            if (process_run(&table[i]))
+                ran = true;
+    } while (ran);
+}
+
+void process_yield(void)
+{
+    current->state = READY;
+    context_switch(&current->context, &scheduler);
+}
+
+_Noreturn void process_exit(long status)
+{
+    current->exit_status = status;
+    current->state = EXITED;
+    context_switch(&current->context, &scheduler);
+    __builtin_unreachable();
+}
+
+static void release(struct process *p)
+{
+    vm_destroy(&p->space);
+    page_free(p->kernel_stack);
+    p->kernel_stack = NULL;
+    p->trap_frame = NULL;
+    p->pid = 0;
+    p->state = UNUSED;
 }
 
 bool process_reap(struct process *p)
 {
     if (!p || p->state != EXITED)
         return false;
-    vm_destroy(&p->space);
-    page_free(p->kernel_stack);
-    p->kernel_stack = NULL;
-    p->context = NULL;
-    p->trap_frame = NULL;
-    p->pid = 0;
-    p->state = UNUSED;
+    release(p);
+    return true;
+}
+
+bool process_pair(void (*first)(void), void (*second)(void), long results[2])
+{
+    struct process *a = process_create(first);
+    if (!a)
+        return false;
+    struct process *b = process_create(second);
+    if (!b) {
+        release(a);
+        return false;
+    }
+    schedule();
+    results[0] = a->exit_status;
+    results[1] = b->exit_status;
+    process_reap(a);
+    process_reap(b);
     return true;
 }
 
@@ -80,7 +138,7 @@ long user_run(void (*entry)(void))
         uart_puts("cannot create process\n");
         return -1;
     }
-    process_run(p);
+    schedule();
     long status = p->exit_status;
     process_reap(p);
     return status;

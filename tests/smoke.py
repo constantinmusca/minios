@@ -62,7 +62,10 @@ def shell_session(vm, log):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
-    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped")
+    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop")
+    for _ in range(2):
+        command("coop\n", r"ABABAB\nA = 13  B = 23")
+        command("mem\n", "251 pages free")
     symbols = subprocess.check_output(["llvm-nm", normal], text=True)
     def address_of(name):
         return int(re.search(rf"^([0-9a-f]+) . {name}$", symbols, re.M)[1], 16)
@@ -133,6 +136,6 @@ print(f"Breakpoint passed, sepc matches ebreak at {pc:#x}")
 output = boot(pages_elf)
 if "\nK\nPage tests passed\n" not in output or "Fatal" in output:
     sys.exit("Page tests failed, see build/pages.log")
-if "\nProcess tests passed\nMiniOS ready\n" not in output:
+if "\nABBABBABB\nProcess tests passed\nMiniOS ready\n" not in output:
     sys.exit("Process tests failed, see build/pages.log")
 print("Page allocation, process isolation, exhaustion and cleanup passed")
