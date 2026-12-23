@@ -19,6 +19,7 @@ struct file {
     const struct directory *parent;
     char name[NAME_SIZE];
     unsigned size;
+    const uint8_t *image;
     uint8_t bytes[FILE_SIZE];
 };
 static struct file files[FILE_LIMIT];
@@ -79,6 +80,48 @@ static struct file *lookup(char *path, bool create)
     }
 }
 
+// Trusted records assembled in ramfs.S. Executables stay in read-only
+// kernel storage and share the regular descriptor and path lookup machinery.
+void fs_init(void)
+{
+    extern const uint8_t ramfs[], ramfs_end[];
+    struct record {
+        char name[NAME_SIZE];
+        uint64_t size;
+        uint8_t data[];
+    };
+    for (const uint8_t *pos = ramfs; pos < ramfs_end;) {
+        const struct record *r = (const struct record *)pos;
+        char path[PATH_SIZE];
+        for (unsigned i = 0; i < 5; ++i)
+            path[i] = "/bin/"[i];
+        for (unsigned i = 0; i < NAME_SIZE; ++i)
+            path[5 + i] = r->name[i];
+        struct file *file = lookup(path, true);
+        if (!file)
+            return;
+        file->image = r->data;
+        file->size = r->size;
+        pos = r->data + ((r->size + 7) & ~7UL);
+    }
+}
+
+const uint8_t *fs_image(const char *path, size_t *size)
+{
+    char local[PATH_SIZE];
+    for (unsigned i = 0; i < PATH_SIZE; ++i) {
+        local[i] = path[i];
+        if (!local[i]) {
+            struct file *file = lookup(local, false);
+            if (!file || !file->image)
+                return NULL;
+            *size = file->size;
+            return file->image;
+        }
+    }
+    return NULL;
+}
+
 long fs_open(struct process *p, uintptr_t path, unsigned long flags)
 {
     if (flags != 0 && flags != O_CREATE)
@@ -106,7 +149,8 @@ long fs_read(struct process *p, unsigned long fd, uintptr_t dst, unsigned long c
     struct descriptor *d = &p->fds[fd];
     unsigned remaining = d->file->size - d->offset;
     unsigned n = count < remaining ? count : remaining;
-    if (!vm_copy(&p->space, dst, d->file->bytes + d->offset, n, true))
+    const uint8_t *src = d->file->image ? d->file->image : d->file->bytes;
+    if (!vm_copy(&p->space, dst, (uint8_t *)src + d->offset, n, true))
         return -1;
     d->offset += n;
     return n;
@@ -117,7 +161,7 @@ long fs_write(struct process *p, unsigned long fd, uintptr_t src, unsigned long 
     if (fd >= FD_LIMIT || !p->fds[fd].file)
         return -1;
     struct descriptor *d = &p->fds[fd];
-    if (count > FILE_SIZE - d->offset ||
+    if (d->file->image || count > FILE_SIZE - d->offset ||
         !vm_copy(&p->space, src, d->file->bytes + d->offset, count, false))
         return -1;
     d->offset += count;

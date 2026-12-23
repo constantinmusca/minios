@@ -1,4 +1,5 @@
 #include "pages.h"
+#include "elf.h"
 #include "process.h"
 #include "user.h"
 #include "uart.h"
@@ -58,8 +59,108 @@ void test_pages(void)
     uart_puts("Page tests passed\n");
 }
 
+static void reject_image(const uint8_t *image, size_t size)
+{
+    size_t before = pages_free_count();
+    CHECK(!process_create_elf(image, size));
+    CHECK(pages_free_count() == before);
+}
+
+// Inspect Sv39 leaves while the test kernel is still using its own root.
+static unsigned user_permissions(const struct process *p, uintptr_t va)
+{
+    const uint64_t *table = p->space.root;
+    for (int level = 2; level >= 0; --level) {
+        uint64_t entry = table[(va >> (12 + 9 * level)) & 511];
+        if (!(entry & 1))
+            return 0;
+        if (!level)
+            return entry & 0x1e; // U, X, W, R
+        CHECK(!(entry & 0xe));
+        table = (const uint64_t *)(entry >> 10 << 12);
+    }
+    return 0;
+}
+
+static void test_elf(void)
+{
+    size_t size;
+    const uint8_t *image = fs_image("/bin/hello", &size);
+    CHECK(image && size >= sizeof(struct elf_header));
+    const struct elf_header *h = (const struct elf_header *)image;
+    const struct elf_segment *ph = (const struct elf_segment *)(image + h->phoff);
+    CHECK(h->phnum == 3 && ph[0].filesz > 0);
+    reject_image(image, sizeof(*h) - 1);
+    reject_image(image, h->phoff + h->phnum * sizeof(*ph) - 1);
+    reject_image(image, ph[0].offset + ph[0].filesz - 1);
+
+    // Mutate an aligned copy, leaving the installed executable untouched.
+    static _Alignas(8) uint8_t bad[32768];
+    CHECK(size <= sizeof bad);
+    for (size_t i = 0; i < size; ++i)
+        bad[i] = image[i];
+    struct elf_header *header = (struct elf_header *)bad;
+    struct elf_segment *segments = (struct elf_segment *)(bad + h->phoff);
+    header->machine = 0;
+    reject_image(bad, size);
+    header->machine = h->machine;
+    header->phoff = UINT64_MAX - 7;
+    reject_image(bad, size);
+    header->phoff = h->phoff;
+    header->entry = ph[2].va;
+    reject_image(bad, size);
+    header->entry = h->entry;
+    segments[0].flags = 7;
+    reject_image(bad, size);
+    segments[0].flags = ph[0].flags;
+    segments[1].va = ph[0].va;
+    reject_image(bad, size);
+    segments[1].va = ph[1].va;
+    segments[2].offset = UINT64_MAX - 4095;
+    reject_image(bad, size);
+    segments[2].offset = ph[2].offset;
+    segments[2].memsz = ph[2].filesz - 1;
+    reject_image(bad, size);
+    segments[2].memsz = UINT64_MAX;
+    reject_image(bad, size);
+    segments[2].memsz = ph[2].memsz;
+    segments[2].va = 0x80200000;
+    reject_image(bad, size);
+
+    size_t baseline = pages_free_count();
+    struct process *p = process_create_elf(image, size);
+    CHECK(p && p->trap_frame->pc == h->entry && !(p->trap_frame->sp & 15));
+    enum { USER = 16, EXEC = 8, WRITE = 4, READ = 2 };
+    CHECK(user_permissions(p, ph[0].va) == (USER | READ | EXEC));
+    CHECK(user_permissions(p, ph[1].va) == (USER | READ));
+    CHECK(user_permissions(p, ph[2].va) == (USER | READ | WRITE));
+    CHECK(user_permissions(p, p->trap_frame->sp - 1) == (USER | READ | WRITE));
+    CHECK(!user_permissions(p, p->trap_frame->sp - PAGE_SIZE - 1));
+    CHECK(!user_permissions(p, (uintptr_t)user_demo));
+    size_t cost = baseline - pages_free_count();
+    CHECK(process_wait(p) == 7 && pages_free_count() == baseline);
+
+    // Exercise every allocation failure, including the final BSS page.
+    void *held[PAGE_COUNT];
+    size_t count = 0;
+    while (pages_free_count()) {
+        held[count++] = page_alloc();
+        CHECK(held[count - 1]);
+    }
+    for (size_t i = 0; i < cost; ++i) {
+        reject_image(image, size);
+        CHECK(page_free(held[--count]));
+    }
+    while (count)
+        CHECK(page_free(held[--count]));
+    CHECK(pages_free_count() == baseline);
+    // The full process-table test immediately below catches leaked slots.
+    uart_puts("ELF tests passed\n");
+}
+
 void test_processes(void)
 {
+    test_elf();
     size_t baseline = pages_free_count();
     void *held[PAGE_COUNT];
     size_t count = 0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 struct address_space {
@@ -11,6 +12,9 @@ struct address_space {
 
 void vm_init(void);
 bool vm_create(struct address_space *space);
+bool vm_create_image(struct address_space *space);
+bool vm_image_page(struct address_space *space, uintptr_t va, bool writable,
+                   bool executable, size_t offset, const uint8_t *src, size_t count);
 void vm_activate(const struct address_space *space);
 void vm_kernel(void);
 void vm_destroy(struct address_space *space);

@@ -15,14 +15,18 @@ static bool equal(const char *a, const char *b)
     return *a == *b;
 }
 
-static void run_program(void (*entry)(void))
+static void report_status(long status)
 {
-    long status = user_run(entry);
     if (status >= 0) {
         uart_puts("exit status = ");
         uart_decimal(status);
         uart_puts("\n");
     }
+}
+
+static void run_program(void (*entry)(void))
+{
+    report_status(user_run(entry));
 }
 
 // Each worker has a private counter and stop flag at the same user addresses.
@@ -140,8 +144,13 @@ static void execute(const char *line)
         uart_puts("  B = ");
         uart_decimal(results[1]);
         uart_puts("\n");
-    } else if (equal(line, "hello")) {
-        run_program(user_hello);
+    } else if (equal(line, "hello") || line[0] == '/') {
+        size_t size;
+        const uint8_t *image = fs_image(line[0] == '/' ? line : "/bin/hello", &size);
+        if (image)
+            report_status(process_wait(process_create_elf(image, size)));
+        else
+            uart_puts("executable not found\n");
     } else if (equal(line, "data")) {
         run_program(user_data);
     } else if (equal(line, "writecode")) {

@@ -1,4 +1,5 @@
 #include "process.h"
+#include "elf.h"
 #include "irq.h"
 #include "sync.h"
 #include "pages.h"
@@ -18,10 +19,8 @@ static uint64_t next_pid = 1;
 static struct process *current;
 enum { SLICE_TICKS = 2 };
 
-struct process *process_create(void (*entry)(void))
+static struct process *create(uintptr_t entry, const uint8_t *image, size_t size)
 {
-    if (!entry)
-        return NULL;
     for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
         struct process *p = &table[i];
         if (p->state != UNUSED)
@@ -29,7 +28,8 @@ struct process *process_create(void (*entry)(void))
         p->kernel_stack = page_alloc();
         if (!p->kernel_stack)
             return NULL;
-        if (!vm_create(&p->space)) {
+        bool loaded = image ? elf_load(&p->space, image, size, &entry) : vm_create(&p->space);
+        if (!loaded) {
             page_free(p->kernel_stack);
             p->kernel_stack = NULL;
             return NULL;
@@ -44,7 +44,7 @@ struct process *process_create(void (*entry)(void))
         volatile uint64_t *words = (uint64_t *)p->trap_frame;
         for (size_t j = 0; j < sizeof(struct frame) / sizeof(*words); ++j)
             words[j] = 0;
-        p->trap_frame->pc = (uintptr_t)entry;
+        p->trap_frame->pc = entry;
         p->trap_frame->sp = (uintptr_t)__user_stack_top;
         p->wakeups = 0;
         p->pid = next_pid++;
@@ -53,6 +53,16 @@ struct process *process_create(void (*entry)(void))
         return p;
     }
     return NULL;
+}
+
+struct process *process_create(void (*entry)(void))
+{
+    return entry ? create((uintptr_t)entry, NULL, 0) : NULL;
+}
+
+struct process *process_create_elf(const uint8_t *image, size_t size)
+{
+    return image ? create(0, image, size) : NULL;
 }
 
 // A turn ends on yield, preemption, blocking or exit.
@@ -205,7 +215,11 @@ bool process_pair(void (*first)(void), void (*second)(void), long results[2])
 
 long user_run(void (*entry)(void))
 {
-    struct process *p = process_create(entry);
+    return process_wait(process_create(entry));
+}
+
+long process_wait(struct process *p)
+{
     if (!p) {
         uart_puts("cannot create process\n");
         return -1;

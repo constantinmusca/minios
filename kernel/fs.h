@@ -1,6 +1,10 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
+
+void fs_init(void);
+const uint8_t *fs_image(const char *path, size_t *size);
 
 enum { FD_LIMIT = 8 };
 struct descriptor {

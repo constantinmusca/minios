@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-normal, breakpoint_elf, pages_elf, *qemu = sys.argv[1:]
+normal, breakpoint_elf, pages_elf, alternate, *qemu = sys.argv[1:]
 
 
 def boot(elf):
@@ -32,7 +32,7 @@ def instruction_pc(elf, function, instruction):
     return int(address, 16)
 
 
-def interactive_boot(vm, log, *, pages=False, reboot=False):
+def interactive_boot(vm, log, *, pages=False, reboot=False, replacement=False):
     deadline = time.monotonic() + 10
 
     def expect(suffix):
@@ -67,10 +67,16 @@ def interactive_boot(vm, log, *, pages=False, reboot=False):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
+    if replacement:
+        command("/bin/hello\n", r"B\nexit status = 42")
+        print("Replacement /bin/hello passed")
+        return
     command("cat\n", "/home/note not found")
     if reboot:
         print("Fresh QEMU boot confirmed RAM file disappeared")
         return
+    command("/bin/hello\n", r"Hello from user space!\nticks = \d+\nexit status = 7")
+    command("/bin/missing\n", "executable not found")
     command("save\n", "exit status = 0")
     command("cat\n", "Hello from RAM!")
     for _ in range(2):
@@ -168,6 +174,7 @@ def session(elf, callback, suffix=".log"):
 
 
 session(normal, interactive_boot)
+session(alternate, lambda vm, log: interactive_boot(vm, log, replacement=True))
 session(normal, lambda vm, log: interactive_boot(vm, log, reboot=True), ".reboot.log")
 
 pc = instruction_pc(breakpoint_elf, "kmain", "ebreak")
@@ -178,6 +185,9 @@ if not re.search(report, boot(breakpoint_elf)):
 print(f"Breakpoint passed, sepc matches ebreak at {pc:#x}")
 
 output = session(pages_elf, lambda vm, log: interactive_boot(vm, log, pages=True))
+if "ELF tests passed" not in output:
+    sys.exit("ELF tests failed, see build/pages.log")
+print("ELF validation and allocation failure cleanup passed")
 if "\nK\nPage tests passed\n" not in output or "Fatal" in output:
     sys.exit("Page tests failed, see build/pages.log")
 if "\nABBABBABB\nReaders blocked\nProcess tests passed\nMiniOS ready\n" not in output:

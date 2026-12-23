@@ -10,27 +10,6 @@ void user_demo(void)
     __asm__ volatile ("ebreak");
 }
 
-static void print_number(uint64_t n)
-{
-    if (n >= 10)
-        print_number(n / 10);
-    putchar('0' + n % 10);
-}
-
-void user_hello(void)
-{
-    // Exercise the error path before issuing a valid call.
-    if (user_call(999, 42) != -1)
-        exit(1);
-
-    const char *message = "Hello from user space!\nticks = ";
-    while (*message)
-        putchar(*message++);
-    print_number(ticks());
-    putchar('\n');
-    exit(7);
-}
-
 void user_fault(void)
 {
     __asm__ volatile ("csrr zero, sstatus");
@@ -149,6 +128,12 @@ void user_fscheck(void)
     if (open("/tmp/missing", 0) != -1 || open("/no/child", O_CREATE) != -1 ||
         open("/tmp", O_CREATE) != -1)
         exit(1);
+    int binary = open("/bin/hello", 0);
+    unsigned char magic[4];
+    if (binary < 0 || read(binary, magic, 4) != 4 || magic[0] != 0x7f ||
+        magic[1] != 'E' || magic[2] != 'L' || magic[3] != 'F' ||
+        write(binary, magic, 4) != -1 || close(binary) != 0)
+        exit(10);
     int first = open("/tmp/check", O_CREATE);
     if (first != 0 || write(first, "abcd", 4) != 4 || close(first) != 0)
         exit(2);

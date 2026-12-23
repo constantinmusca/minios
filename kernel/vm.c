@@ -8,7 +8,7 @@ extern char _start[], __kernel_text[], __kernel_rodata[], __kernel_data[], __pag
 extern char __user_text[], __user_rodata[], __user_data[], __user_stack[];
 
 
-enum { V = 1, R = 2, W = 4, X = 8, U = 16, A = 64, D = 128 };
+enum { V = 1, R = 2, W = 4, X = 8, U = 16, A = 64, D = 128, OWNED = 256 };
 typedef uint64_t pte;
 static struct address_space kernel;
 
@@ -115,6 +115,9 @@ static void free_tables(pte *table)
 {
     for (size_t i = 0; i < PAGE_SIZE / sizeof(pte); ++i) {
         pte entry = table[i];
+        // RSW bit 8 marks private ELF pages, including partially loaded images.
+        if ((entry & OWNED) && !page_free((void *)(entry >> 10 << 12)))
+            fail();
         if ((entry & (V | R | W | X)) == V)
             free_tables((pte *)(entry >> 10 << 12));
     }
@@ -136,16 +139,45 @@ void vm_destroy(struct address_space *space)
     space->data = NULL;
 }
 
-bool vm_create(struct address_space *space)
+bool vm_create_image(struct address_space *space)
 {
-    space->data = zero_page();
+    space->data = NULL;
     space->stack = zero_page();
     pte *root = space->root = zero_page();
-    if (!space->data || !space->stack || !kernel_mappings(root)
+    if (!space->stack || !kernel_mappings(root)
+        || !map(root, (uintptr_t)__user_stack, (uintptr_t)space->stack, U | R | W)) {
+        vm_destroy(space);
+        return false;
+    }
+    return true;
+}
+
+bool vm_image_page(struct address_space *space, uintptr_t va, bool writable,
+                   bool executable, size_t offset, const uint8_t *src, size_t count)
+{
+    uint8_t *page = zero_page();
+    if (!page)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        page[offset + i] = src[i];
+    unsigned flags = OWNED | U | R | (writable ? W : 0) | (executable ? X : 0);
+    if (!map(space->root, va, (uintptr_t)page, flags)) {
+        page_free(page);
+        return false;
+    }
+    return true;
+}
+
+bool vm_create(struct address_space *space)
+{
+    if (!vm_create_image(space))
+        return false;
+    pte *root = space->root;
+    space->data = zero_page();
+    if (!space->data
         || !identity(root, __user_text, __user_rodata, U | R | X)
         || !identity(root, __user_rodata, __user_data, U | R)
-        || !map(root, (uintptr_t)__user_data, (uintptr_t)space->data, U | R | W)
-        || !map(root, (uintptr_t)__user_stack, (uintptr_t)space->stack, U | R | W)) {
+        || !map(root, (uintptr_t)__user_data, (uintptr_t)space->data, U | R | W)) {
         vm_destroy(space);
         return false;
     }

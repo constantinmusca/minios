@@ -34,6 +34,8 @@ struct process {
 };
 
 struct process *process_create(void (*entry)(void));
+struct process *process_create_elf(const uint8_t *image, size_t size);
+long process_wait(struct process *p);
 bool process_run(struct process *p);
 bool schedule_round(void);
 void schedule(void);

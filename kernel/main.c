@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "fs.h"
 #include "vm.h"
 #include "timer.h"
 #include "uart.h"
@@ -14,6 +15,7 @@ void kmain(void)
     test_pages();
 #endif
     vm_init();
+    fs_init();
     uart_init();
     timer_start();
 #ifdef TEST_PAGES

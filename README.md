@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first thirteen milestones of
+MiniOS is a freestanding RV64 kernel covering the first fourteen milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -28,7 +28,7 @@ then press **x** to exit QEMU.
 | `read` | Read one byte while another process counts. Type one key when prompted. |
 | `preempt` | Watch two CPU-bound processes share the CPU without calling `yield()`. |
 | `coop` | Run two programs that take turns printing A and B. |
-| `hello` | Print a greeting and tick count from User mode, then report exit status 7. |
+| `hello` or `/bin/hello` | Load a static ELF and print a greeting and tick count from User mode, then report exit status 7. |
 | `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
 | `fault` | Attempt a privileged register read in User mode and report the fault. |
 | `data` | Check that the user data page starts at zero, then write and read it. |
@@ -159,6 +159,31 @@ A breakpoint, fault or explicit exit returns to the scheduler.
 In Supervisor mode, zero in `sscratch` tells the
 trap entry to keep the current kernel stack.
 
+## Load a user executable
+
+Run `make build/hello.elf` and inspect it with `llvm-readelf -h -l build/hello.elf`.
+The user linker script starts code at 0x400000. The runtime in `user/start.S`
+calls `main` and passes its return value to `exit`. The greeting checks an
+initialized global and zeroed storage spanning multiple pages before printing.
+
+`kernel/ramfs.S` packages the standalone ELF in a read-only RAM filesystem
+image. At boot `fs_init` registers it under `/bin/hello`. To replace it, edit
+`user/hello.c` and run `make run` again. The build relinks the embedded image.
+For a second example, `make build/alternate.elf` packages `tests/replacement.c`
+at the same path. Boot that kernel with
+`qemu-system-riscv64 -machine virt -smp 1 -m 128M -bios default -nographic -kernel build/alternate.elf`
+and run `/bin/hello` to see B and status 42.
+
+The shell accepts absolute executable paths. `kernel/elf.c` loads static,
+little-endian RV64 LP64 executables with ordered, page-disjoint PT_LOAD
+segments between the null page and the PLIC at 0x0c000000. Each segment
+must be R, RX or RW. The entry must point into file-backed executable code.
+Dynamic linking and TLS are unsupported. Each run gets private zeroed
+pages, the segment bytes, and a fresh 4 KiB stack above an unmapped guard.
+The loader flushes the instruction cache before the process becomes ready.
+On failure or exit, the page-table teardown frees private ELF pages marked
+with a software bit in the leaf entries.
+
 ## Try the system calls
 
 Run `hello` at the prompt. The count varies with uptime.
@@ -218,7 +243,8 @@ to confirm the file is gone.
 The root directory contains `/home`, `/tmp` and `/bin`. Files can live in
 any of these directories or directly under `/`. Paths are absolute, with
 up to 63 bytes total and 31 bytes per component. The kernel reserves
-space for 16 files of up to 4096 bytes each in BSS. Each process has
+16 file slots. Writable files hold up to 4096 bytes each in BSS. Packaged
+files occupy slots but read directly from the image and may be larger. Each process has
 eight descriptors. Opening the same file twice gives two offsets starting
 at zero. Opening with `O_CREATE` preserves an existing file's contents.
 
@@ -236,7 +262,7 @@ leaves. The kernel, trap entry, kernel stack, page pool, UART and PLIC use
 supervisor-only identity mappings. Seven pages stay allocated for the root
 and lower-level tables. This leaves 249 pages free at boot.
 
-Each process has a private Sv39 root. Its user code and constants map the
+Each process has a private Sv39 root. For built-in demos, user code and constants map the
 same physical image as other processes, with read/execute and read-only
 permissions respectively. The writable user data and stack pages are
 private, zeroed and non-executable. A guard page separates them.
@@ -252,8 +278,8 @@ The round-robin scheduler in `kernel/process.c` visits each READY slot
 once per pass. If only BLOCKED slots remain, it waits for an interrupt.
 A wakeup moves one waiter back to READY.
 
-1. `process_create` assigns a PID and prepares a READY process. Each slot
-   currently uses seven page-table pages, one user data page, one user
+1. `process_create` assigns a PID and prepares a READY process. A built-in demo
+   uses seven page-table pages, one user data page, one user
    stack page and one kernel stack page.
 2. `process_run` marks the slot RUNNING, switches `satp`, flushes
    translations and restores the kernel context. A fresh context enters
@@ -313,7 +339,8 @@ written under `build/`.
 
 | Log | Check |
 | --- | --- |
+| `alternate.log` | A replacement ELF runs at the same path. |
 | `kernel.reboot.log` | A fresh boot cannot open the previously saved note. |
 | `kernel.log` | File sharing, offsets, user buffer checks, timer preemption, cooperative scheduling, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
-| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it tests processes and wakes two blocked readers with X and Y. |
+| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it checks invalid ELF images, every loader allocation failure, process cleanup and wakes two blocked readers with X and Y. |
