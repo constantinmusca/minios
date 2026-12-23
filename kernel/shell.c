@@ -110,7 +110,14 @@ static void execute(const char *line)
         return;
 
     if (equal(line, "help")) {
-        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt  sync  read\n");
+        uart_puts("help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt  sync  read  save  cat  fscheck\n");
+    } else if (equal(line, "save")) {
+        run_program(user_save);
+    } else if (equal(line, "cat")) {
+        if (user_run(user_cat) == 1)
+            uart_puts("/home/note not found\n");
+    } else if (equal(line, "fscheck")) {
+        run_program(user_fscheck);
     } else if (equal(line, "sync")) {
         sync_demo();
     } else if (equal(line, "read")) {

@@ -103,9 +103,9 @@ void schedule(void)
     }
 }
 
-bool process_active(void)
+struct process *process_current(void)
 {
-    return current != NULL;
+    return current;
 }
 
 void wait_sleep(struct wait_queue *q)
@@ -150,6 +150,7 @@ void process_yield(void)
 
 _Noreturn void process_exit(long status)
 {
+    fs_close_all(current);
     current->exit_status = status;
     current->state = EXITED;
     context_switch(&current->context, &scheduler);

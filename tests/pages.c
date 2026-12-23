@@ -119,6 +119,16 @@ void test_processes(void)
     CHECK(a->exit_status == 13 && b->exit_status == 23 && c->exit_status == 23);
     CHECK(process_reap(a) && process_reap(b) && process_reap(c));
     CHECK(pages_free_count() == baseline);
+    // The writer intentionally exits with its file open. Check before reaping
+    // so clearing a reused slot cannot hide a missing close-on-exit.
+    struct process *writer = process_create(user_save);
+    CHECK(writer && process_run(writer));
+    CHECK(writer->state == EXITED && writer->exit_status == 0);
+    for (unsigned fd = 0; fd < FD_LIMIT; ++fd)
+        CHECK(!writer->fds[fd].file);
+    CHECK(process_reap(writer));
+    CHECK(pages_free_count() == baseline);
+
     CHECK(process_create_pair(user_reader, user_reader, &a, &b));
     CHECK(schedule_round());
     CHECK(a->state == BLOCKED && b->state == BLOCKED);

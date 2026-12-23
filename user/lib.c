@@ -1,12 +1,38 @@
 #include "lib.h"
-#include "syscall.h"
+
+static long call3(long number, long argument, long second, long third)
+{
+    register long a0 __asm__("a0") = argument;
+    register long a1 __asm__("a1") = second;
+    register long a2 __asm__("a2") = third;
+    register long a7 __asm__("a7") = number;
+    __asm__ volatile ("ecall" : "+r"(a0) : "r"(a7), "r"(a1), "r"(a2) : "memory");
+    return a0;
+}
 
 long user_call(long number, long argument)
 {
-    register long a0 __asm__("a0") = argument;
-    register long a7 __asm__("a7") = number;
-    __asm__ volatile ("ecall" : "+r"(a0) : "r"(a7) : "memory");
-    return a0;
+    return call3(number, argument, 0, 0);
+}
+
+int open(const char *path, int flags)
+{
+    return call3(SYS_OPEN, (long)path, flags, 0);
+}
+
+long read(int fd, void *dst, unsigned long count)
+{
+    return call3(SYS_READ, fd, (long)dst, count);
+}
+
+long write(int fd, const void *src, unsigned long count)
+{
+    return call3(SYS_WRITE, fd, (long)src, count);
+}
+
+int close(int fd)
+{
+    return user_call(SYS_CLOSE, fd);
 }
 
 int putchar(int c)

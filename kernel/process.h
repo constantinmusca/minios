@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vm.h"
+#include "fs.h"
 
 enum { PROCESS_LIMIT = 8 };
 enum process_state { UNUSED, READY, RUNNING, BLOCKED, EXITED };
@@ -28,6 +29,7 @@ struct process {
     struct process *wait_next;
     unsigned wakeups;
     unsigned ticks_left;
+    struct descriptor fds[FD_LIMIT];
     long exit_status;
 };
 
@@ -35,7 +37,7 @@ struct process *process_create(void (*entry)(void));
 bool process_run(struct process *p);
 bool schedule_round(void);
 void schedule(void);
-bool process_active(void);
+struct process *process_current(void);
 void process_tick(void);
 bool process_create_pair(void (*first)(void), void (*second)(void),
                          struct process **a, struct process **b);

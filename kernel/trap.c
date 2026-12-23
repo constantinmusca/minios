@@ -8,11 +8,23 @@
 
 #define SSTATUS_SPP (1UL << 8)
 
-enum { REG_A0 = 10, REG_A7 = 17 };
+enum { REG_A0 = 10, REG_A1 = 11, REG_A2 = 12, REG_A7 = 17 };
 
 static int user_syscall(uint64_t *regs, uint64_t pc)
 {
     switch (regs[REG_A7]) {
+    case SYS_OPEN:
+        regs[REG_A0] = fs_open(process_current(), regs[REG_A0], regs[REG_A1]);
+        break;
+    case SYS_READ:
+        regs[REG_A0] = fs_read(process_current(), regs[REG_A0], regs[REG_A1], regs[REG_A2]);
+        break;
+    case SYS_WRITE:
+        regs[REG_A0] = fs_write(process_current(), regs[REG_A0], regs[REG_A1], regs[REG_A2]);
+        break;
+    case SYS_CLOSE:
+        regs[REG_A0] = fs_close(process_current(), regs[REG_A0]);
+        break;
     case SYS_PUTCHAR:
         regs[REG_A0] &= 0xff;
         if (regs[REG_A0] == '\n')

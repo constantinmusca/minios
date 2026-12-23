@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first twelve milestones of
+MiniOS is a freestanding RV64 kernel covering the first thirteen milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -21,6 +21,9 @@ then press **x** to exit QEMU.
 | `mem` | Show how many of the 256 pages are free. |
 | `alloc` | Reserve one 4 KiB page and print its physical address. |
 | `free` | Release the page held by the shell. |
+| `save` | Run a user program that writes a greeting to `/home/note`. |
+| `cat` | Run a separate program that reads and prints `/home/note`. |
+| `fscheck` | Test file offsets, descriptor limits, and memory checks. Status 0 means success. |
 | `sync` | Compare two increments with and without a sleeping semaphore. |
 | `read` | Read one byte while another process counts. Type one key when prompted. |
 | `preempt` | Watch two CPU-bound processes share the CPU without calling `yield()`. |
@@ -169,8 +172,7 @@ exit status = 7
 
 The wrappers in `user/lib.c` place the call number in `a7`, pass arguments
 starting at `a0`, and execute `ecall`. Returning calls deliver a result in
-`a0`. The user program passes individual bytes to the kernel, so no user
-pointers cross this interface.
+`a0`. File calls pass user pointers and lengths through these registers.
 
 | Number | Wrapper | Behavior |
 | --- | --- | --- |
@@ -180,6 +182,10 @@ pointers cross this interface.
 | 4 | `yield()` | Give up the current turn and resume after the call on the next turn. |
 | 5 | `getchar()` | Block until one input byte is available. |
 | 6 | Demo increment | Yield between reading and writing the shared counter, optionally holding a semaphore. |
+| 7 | `open(path, flags)` | Open an existing file or create one with `O_CREATE`. |
+| 8 | `read(fd, dst, count)` | Return the bytes read, or zero at end of file. |
+| 9 | `write(fd, src, count)` | Write at the current offset and return the byte count. |
+| 10 | `close(fd)` | Release the descriptor and return zero. |
 
 The demo first checks that unknown call 999 returns -1. It exits with
 status 1 if that check fails. Status 7 demonstrates a successful nonzero
@@ -189,6 +195,39 @@ In `kernel/trap.c`, exception code 8 identifies a user environment call.
 The handler updates the saved registers and advances `sepc` by four bytes
 for returning calls, including unknown calls. Supervisor calls to OpenSBI
 use a separate firmware path.
+
+## Share a file between processes
+
+Try these commands after a fresh boot. Each command launches a new process.
+
+```text
+mini> cat
+/home/note not found
+mini> save
+exit status = 0
+mini> cat
+Hello from RAM!
+mini> fscheck
+exit status = 0
+```
+
+The writer leaves its descriptor open. Process exit closes it, while the
+file remains in RAM until reboot. Run `cat` again after restarting QEMU
+to confirm the file is gone.
+
+The root directory contains `/home`, `/tmp` and `/bin`. Files can live in
+any of these directories or directly under `/`. Paths are absolute, with
+up to 63 bytes total and 31 bytes per component. The kernel reserves
+space for 16 files of up to 4096 bytes each in BSS. Each process has
+eight descriptors. Opening the same file twice gives two offsets starting
+at zero. Opening with `O_CREATE` preserves an existing file's contents.
+
+Errors return -1. Reads can be short at EOF. Transfers are limited to
+4096 bytes and writes that would exceed capacity fail without changing
+the file. The kernel walks the caller's Sv39 mappings without allocating
+pages, checking the complete transfer range before copying. It enables
+supervisor access to user pages only during the copy. File operations
+run without yielding on this single hart.
 
 ## Explore Sv39 paging
 
@@ -274,6 +313,7 @@ written under `build/`.
 
 | Log | Check |
 | --- | --- |
-| `kernel.log` | Timer preemption, cooperative scheduling, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
+| `kernel.reboot.log` | A fresh boot cannot open the previously saved note. |
+| `kernel.log` | File sharing, offsets, user buffer checks, timer preemption, cooperative scheduling, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
 | `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it tests processes and wakes two blocked readers with X and Y. |

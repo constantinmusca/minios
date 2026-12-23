@@ -1,6 +1,5 @@
 #include "user.h"
 #include "lib.h"
-#include "syscall.h"
 
 void user_demo(void)
 {
@@ -120,4 +119,65 @@ void user_reader(void)
 void user_increment(void)
 {
     exit(user_call(SYS_DEMO_INCREMENT, __user_data[0]));
+}
+
+void user_save(void)
+{
+    int fd = open("/home/note", O_CREATE);
+    static const char message[] = "Hello from RAM!";
+    if (fd < 0 || write(fd, message, sizeof message - 1) != sizeof message - 1)
+        exit(1);
+    // Intentionally leave this descriptor for process_exit to reclaim.
+    exit(0);
+}
+
+void user_cat(void)
+{
+    int fd = open("/home/note", 0);
+    if (fd < 0)
+        exit(1);
+    char c;
+    long n;
+    while ((n = read(fd, &c, 1)) == 1)
+        putchar(c);
+    putchar('\n');
+    exit(n == 0 && close(fd) == 0 ? 0 : 2);
+}
+
+void user_fscheck(void)
+{
+    if (open("/tmp/missing", 0) != -1 || open("/no/child", O_CREATE) != -1 ||
+        open("/tmp", O_CREATE) != -1)
+        exit(1);
+    int first = open("/tmp/check", O_CREATE);
+    if (first != 0 || write(first, "abcd", 4) != 4 || close(first) != 0)
+        exit(2);
+    char buf[4];
+    if (read(first, buf, 1) != -1 || write(first, buf, 1) != -1 || close(first) != -1)
+        exit(3);
+    int a = open("/tmp/check", 0);
+    int b = open("/tmp/check", 0);
+    if (a != 0 || b != 1 || read(a, buf, 2) != 2 || buf[1] != 'b' ||
+        read(b, buf, 1) != 1 || buf[0] != 'a')
+        exit(4);
+    // A failed copy must leave both the prefix and descriptor position intact.
+    char *edge = (char *)((uintptr_t)__user_guard - 1);
+    *edge = '!';
+    if (read(a, edge, 2) != -1 || *edge != '!' || write(b, edge, 2) != -1 ||
+        open(edge, O_CREATE) != -1 || read(a, (void *)__user_text, 1) != -1 ||
+        write(b, (const void *)__kernel_text, 1) != -1)
+        exit(5);
+    if (read(a, buf, 4) != 2 || buf[0] != 'c' || buf[1] != 'd' ||
+        read(a, buf, 1) != 0 || read(b, buf, 1) != 1 || buf[0] != 'b')
+        exit(6);
+    // The final byte of user rodata and first byte of user data are readable.
+    const char *boundary = (const char *)((uintptr_t)__user_data - 1);
+    if (write(b, boundary, 2) != 2)
+        exit(7);
+    for (int i = 2; i < 8; ++i)
+        if (open("/tmp/check", 0) != i)
+            exit(8);
+    if (open("/tmp/check", 0) != -1)
+        exit(9);
+    exit(0);
 }

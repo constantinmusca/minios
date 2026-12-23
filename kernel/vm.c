@@ -23,11 +23,13 @@ static void *zero_page(void)
 
 // All intermediate tables live in the supervisor identity mapping.
 // Each of the three VPN fields selects one of 512 entries.
-static pte *walk(pte *table, uintptr_t va)
+static pte *walk(pte *table, uintptr_t va, bool create)
 {
     for (int level = 2; level > 0; --level) {
         pte *slot = &table[(va >> (12 + 9 * level)) & 511];
         if (!(*slot & V)) {
+            if (!create)
+                return NULL;
             void *child = zero_page();
             if (!child)
                 return NULL;
@@ -54,7 +56,7 @@ static _Noreturn void fail(void)
 
 static bool map(pte *root, uintptr_t va, uintptr_t pa, unsigned flags)
 {
-    pte *slot = walk(root, va);
+    pte *slot = walk(root, va, true);
     if (!slot)
         return false;
     if ((*slot & V) || ((va | pa) & (PAGE_SIZE - 1)))
@@ -148,4 +150,46 @@ bool vm_create(struct address_space *space)
         return false;
     }
     return true;
+}
+
+// Syscalls run with interrupts masked and the caller's root active. Only
+// lower-half Sv39 addresses are used for MiniOS user mappings.
+bool vm_copy(const struct address_space *space, uintptr_t user, uint8_t *kernel_buf,
+             unsigned count, bool to_user)
+{
+    if (!count)
+        return true;
+    const uintptr_t limit = 1UL << 38;
+    if (user >= limit || count > limit - user)
+        return false;
+    unsigned required = V | U | (to_user ? W : R);
+    for (uintptr_t page = user & ~(PAGE_SIZE - 1UL); page < user + count; page += PAGE_SIZE) {
+        pte *slot = walk(space->root, page, false);
+        if (!slot || (*slot & required) != required)
+            return false;
+    }
+
+    // Enable supervisor access to U pages only for the validated byte copy.
+    const uintptr_t sum = 1UL << 18;
+    volatile uint8_t *bytes = (volatile uint8_t *)user;
+    __asm__ volatile ("csrs sstatus, %0" :: "r"(sum) : "memory");
+    for (unsigned i = 0; i < count; ++i) {
+        if (to_user)
+            bytes[i] = kernel_buf[i];
+        else
+            kernel_buf[i] = bytes[i];
+    }
+    __asm__ volatile ("csrc sstatus, %0" :: "r"(sum) : "memory");
+    return true;
+}
+
+bool vm_copy_path(const struct address_space *space, char *dst, uintptr_t src, unsigned limit)
+{
+    for (unsigned i = 0; i < limit; ++i) {
+        if (!vm_copy(space, src + i, (uint8_t *)&dst[i], 1, false))
+            return false;
+        if (!dst[i])
+            return true;
+    }
+    return false;
 }

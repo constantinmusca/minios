@@ -69,7 +69,7 @@ char uart_getc(void)
 {
     uintptr_t status = irq_save();
     while (!count) {
-        if (process_active()) {
+        if (process_current()) {
             // The empty check and queue insertion share one critical section.
             wait_sleep(&readers);
         } else {

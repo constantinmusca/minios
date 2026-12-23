@@ -32,7 +32,7 @@ def instruction_pc(elf, function, instruction):
     return int(address, 16)
 
 
-def interactive_boot(vm, log, *, pages=False):
+def interactive_boot(vm, log, *, pages=False, reboot=False):
     deadline = time.monotonic() + 10
 
     def expect(suffix):
@@ -67,7 +67,17 @@ def interactive_boot(vm, log, *, pages=False):
             sys.exit(f"Unexpected reply to {keys!r}: {output!r}, see {log.name}")
         return match
 
-    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt  sync  read")
+    command("cat\n", "/home/note not found")
+    if reboot:
+        print("Fresh QEMU boot confirmed RAM file disappeared")
+        return
+    command("save\n", "exit status = 0")
+    command("cat\n", "Hello from RAM!")
+    for _ in range(2):
+        command("fscheck\n", "exit status = 0")
+    command("cat\n", "Hello from RAM!")
+    print("RAM file sharing, offsets, invalid buffers and descriptor reuse passed")
+    command("help\r\n", "help  ticks  mem  alloc  free  user  fault  hello  data  writecode  kernel  unmapped  coop  preempt  sync  read  save  cat  fscheck")
     for _ in range(2):
         command("sync\n", r"unlocked = 1 of 2, wakeups = 0\nsemaphore = 2 of 2, wakeups = 1")
 
@@ -147,8 +157,8 @@ def interactive_boot(vm, log, *, pages=False):
     print(f"Shell passed, ticks advanced from {before} to {after} during input")
 
 
-def session(elf, callback):
-    with Path(elf).with_suffix(".log").open("wb") as log:
+def session(elf, callback, suffix=".log"):
+    with Path(elf).with_suffix(suffix).open("wb") as log:
         with subprocess.Popen([*qemu, "-kernel", elf], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0) as vm:
             try:
@@ -158,6 +168,7 @@ def session(elf, callback):
 
 
 session(normal, interactive_boot)
+session(normal, lambda vm, log: interactive_boot(vm, log, reboot=True), ".reboot.log")
 
 pc = instruction_pc(breakpoint_elf, "kmain", "ebreak")
 report = (rf"\nK\nFatal supervisor trap\nscause = 0x0000000000000003\n"
