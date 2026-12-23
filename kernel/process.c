@@ -48,6 +48,10 @@ static struct process *create(uintptr_t entry, const uint8_t *image, size_t size
         p->trap_frame->sp = (uintptr_t)__user_stack_top;
         p->wakeups = 0;
         p->pid = next_pid++;
+        p->parent = current ? current->pid : 0;
+        p->waiting = 0;
+        p->detached = false;
+        p->name[0] = 0;
         p->exit_status = 0;
         p->state = READY;
         return p;
@@ -78,6 +82,9 @@ bool process_run(struct process *p)
     context_switch(&scheduler, &p->context);
     vm_kernel();
     current = NULL;
+    // A detached child cannot free the stack it is still executing on.
+    if (p->state == EXITED && p->detached)
+        process_reap(p);
     irq_restore(status);
     return true;
 }
@@ -163,6 +170,21 @@ _Noreturn void process_exit(long status)
     fs_close_all(current);
     current->exit_status = status;
     current->state = EXITED;
+    for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+        struct process *p = &table[i];
+        if (p->state == UNUSED)
+            continue;
+        if (p->pid == current->parent && p->waiting == current->pid) {
+            p->waiting = 0;
+            p->state = READY;
+        }
+        if (p->parent == current->pid) {
+            p->parent = 0;
+            p->detached = true;
+            if (p->state == EXITED)
+                process_reap(p);
+        }
+    }
     context_switch(&current->context, &scheduler);
     __builtin_unreachable();
 }
@@ -213,11 +235,6 @@ bool process_pair(void (*first)(void), void (*second)(void), long results[2])
     return true;
 }
 
-long user_run(void (*entry)(void))
-{
-    return process_wait(process_create(entry));
-}
-
 long process_wait(struct process *p)
 {
     if (!p) {
@@ -228,4 +245,123 @@ long process_wait(struct process *p)
     long status = p->exit_status;
     process_reap(p);
     return status;
+}
+
+static void copy_name(char *dst, const char *src, size_t capacity)
+{
+    while (capacity--) {
+        *dst++ = *src;
+        if (*src)
+            ++src;
+    }
+}
+
+long process_launch(const char *path, bool detached)
+{
+    size_t size;
+    const uint8_t *image = fs_image(path, &size);
+    if (!image)
+        return -1;
+    struct process *p = process_create_elf(image, size);
+    if (!p)
+        return SPAWN_FAILED;
+    const char *name = path;
+    for (; *path; ++path)
+        if (*path == '/')
+            name = path + 1;
+    copy_name(p->name, name, sizeof p->name);
+    p->detached = detached;
+    return p->pid;
+}
+
+// Legacy isolation and filesystem demos still use the original linker layout.
+// Only these named entry points can be requested from user mode.
+static struct process *launch_demo(const char *name)
+{
+    static const struct {
+        const char *name;
+        void (*entry)(void);
+    } demos[] = {
+        { "save", user_save }, { "cat", user_cat }, { "fscheck", user_fscheck },
+        { "data", user_data }, { "writecode", user_write_code },
+        { "kernel", user_read_kernel }, { "unmapped", user_unmapped },
+        { "user", user_demo }, { "fault", user_fault }
+    };
+    for (unsigned i = 0; i < sizeof demos / sizeof demos[0]; ++i) {
+        unsigned j = 0;
+        while (name[j] && name[j] == demos[i].name[j])
+            ++j;
+        if (!name[j] && !demos[i].name[j]) {
+            struct process *p = process_create(demos[i].entry);
+            if (p)
+                copy_name(p->name, name, sizeof p->name);
+            return p;
+        }
+    }
+    return NULL;
+}
+
+long process_spawn(uintptr_t src, unsigned long detached, bool demo)
+{
+    char path[PATH_CAP];
+    if (current->detached || detached > 1 || (demo && detached) ||
+        !vm_copy_path(&current->space, path, src, sizeof path))
+        return -1;
+    if (!demo)
+        return process_launch(path, detached);
+    struct process *child = launch_demo(path);
+    return child ? (long)child->pid : -1;
+}
+
+static struct process *child_of_current(uint64_t pid)
+{
+    for (unsigned i = 0; i < PROCESS_LIMIT; ++i)
+        if (table[i].state != UNUSED && table[i].parent == current->pid && table[i].pid == pid)
+            return &table[i];
+    return NULL;
+}
+
+long process_join(uint64_t pid)
+{
+    struct process *child = child_of_current(pid);
+    if (!child || child->detached)
+        return -1;
+    // Interrupts are masked from the state check through the switch. The
+    // child's exit wakes only its waiting parent, even if other jobs run.
+    if (child->state != EXITED) {
+        current->waiting = pid;
+        current->state = BLOCKED;
+        context_switch(&current->context, &scheduler);
+    }
+    long status = child->exit_status;
+    process_reap(child);
+    return status;
+}
+
+long process_kill(uint64_t pid)
+{
+    struct process *child = child_of_current(pid);
+    // Detached workers cannot block on terminal input or spawn children.
+    // They are off-CPU and have no queue links when the parent runs.
+    if (!child || !child->detached || child->state != READY)
+        return -1;
+    fs_close_all(child);
+    release(child);
+    return 0;
+}
+
+long process_info(unsigned long index, uintptr_t dst)
+{
+    static const char *const states[] = { "UNUSED", "READY", "RUNNING", "BLOCKED", "EXITED" };
+    for (unsigned i = 0; i < PROCESS_LIMIT; ++i) {
+        struct process *p = &table[i];
+        if (p->state == UNUSED || index-- != 0)
+            continue;
+        struct process_info info;
+        info.pid = p->pid;
+        copy_name(info.state, states[p->state], sizeof info.state);
+        copy_name(info.name, p->name, sizeof info.name);
+        return vm_copy(&current->space, dst, (uint8_t *)&info, sizeof info, true) ? 1 : -1;
+    }
+    return 0;
 }

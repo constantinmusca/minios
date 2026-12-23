@@ -12,5 +12,7 @@ ramfs:
     .endm
 
     program hello, HELLO_PATH
+    program counter, build/counter.elf
+    program shell, build/shell.elf
     .global ramfs_end
 ramfs_end:

@@ -5,7 +5,7 @@
 
 // Fixed directories under / and a shared pool of regular files. Files live
 // until reboot. No operation yields inside the single-hart syscall handler.
-enum { FILE_LIMIT = 16, FILE_SIZE = 4096, NAME_SIZE = 32, PATH_SIZE = 64 };
+enum { FILE_LIMIT = 16, FILE_SIZE = 4096, NAME_SIZE = NAME_CAP, PATH_SIZE = PATH_CAP };
 struct directory {
     const char *name;
     const struct directory *parent;
@@ -183,4 +183,34 @@ void fs_close_all(struct process *p)
 {
     for (unsigned fd = 0; fd < FD_LIMIT; ++fd)
         fs_close(p, fd);
+}
+
+// Return one basename, zero at end of directory, or -1 on error.
+long fs_list(struct process *p, uintptr_t src, unsigned long index, uintptr_t dst)
+{
+    char path[PATH_SIZE];
+    if (!vm_copy_path(&p->space, path, src, sizeof path) || path[0] != '/')
+        return -1;
+    const struct directory *dir = path[1] ? NULL : &root;
+    const char *name = NULL;
+    for (unsigned i = 0; i < sizeof dirs / sizeof dirs[0]; ++i) {
+        if (equal(path + 1, dirs[i].name))
+            dir = &dirs[i];
+        if (dir == &root && index-- == 0) {
+            name = dirs[i].name;
+            break;
+        }
+    }
+    if (!dir)
+        return -1;
+    // lookup allocates from the end of the array, in creation order.
+    for (unsigned i = FILE_LIMIT; !name && i; --i)
+        if (files[i - 1].parent == dir && index-- == 0)
+            name = files[i - 1].name;
+    if (!name)
+        return 0;
+    unsigned n = 1;
+    while (name[n - 1])
+        ++n;
+    return vm_copy(&p->space, dst, (uint8_t *)name, n, true) ? 1 : -1;
 }

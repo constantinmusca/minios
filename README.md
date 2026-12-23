@@ -1,6 +1,6 @@
 # MiniOS
 
-MiniOS is a freestanding RV64 kernel covering the first fourteen milestones of
+MiniOS is a freestanding RV64 kernel covering all fifteen milestones of
 [the learning plan](PLAN.md).
 
 ## Boot
@@ -19,16 +19,16 @@ then press **x** to exit QEMU.
 | `help` | List the available commands. |
 | `ticks` | Print the number of timer interrupts since startup in decimal. |
 | `mem` | Show how many of the 256 pages are free. |
-| `alloc` | Reserve one 4 KiB page and print its physical address. |
+| `alloc` | Map one zeroed 4 KiB page and print its user virtual address. |
 | `free` | Release the page held by the shell. |
 | `save` | Run a user program that writes a greeting to `/home/note`. |
 | `cat` | Run a separate program that reads and prints `/home/note`. |
 | `fscheck` | Test file offsets, descriptor limits, and memory checks. Status 0 means success. |
-| `sync` | Compare two increments with and without a sleeping semaphore. |
-| `read` | Read one byte while another process counts. Type one key when prompted. |
-| `preempt` | Watch two CPU-bound processes share the CPU without calling `yield()`. |
-| `coop` | Run two programs that take turns printing A and B. |
-| `hello` or `/bin/hello` | Load a static ELF and print a greeting and tick count from User mode, then report exit status 7. |
+| `ls` or `ls /bin` | List the root or a named directory. |
+| `hello` or `/bin/hello` | Run an ELF in the foreground and wait for its greeting. |
+| `counter &` | Start a silent background counter and print its PID. |
+| `ps` | List process IDs, states and names. |
+| `kill 3` | Stop a background child. Use the actual PID from launch or `ps`. |
 | `user` | Run a User-mode program that waits for a tick and finishes with a breakpoint. |
 | `fault` | Attempt a privileged register read in User mode and report the fault. |
 | `data` | Check that the user data page starts at zero, then write and read it. |
@@ -36,11 +36,36 @@ then press **x** to exit QEMU.
 | `kernel` | Attempt to read supervisor code from User mode. |
 | `unmapped` | Attempt to read the guard page below the user stack. |
 
-Try `mem`, `alloc`, `mem`, `free`, then `mem`. The count goes from 249 to
-248 and back. The shell can hold one page at a time. A second allocation
-or a release with no page held leaves the count unchanged.
+Try this on a fresh boot. PIDs increase with every successful launch.
 
-Enter commands in lowercase without arguments. Backspace and Delete erase
+```text
+mini> ls /bin
+hello  counter  shell
+mini> hello
+Hello from user space!
+mini> counter &
+Started process 3
+mini> ps
+PID  STATE    NAME
+1    RUNNING  shell
+3    READY    counter
+mini> kill 3
+Process 3 terminated
+```
+
+Compare `mem` before launch, while the worker runs and after termination.
+Run `fault` while the counter runs to check that both survive a child fault.
+Then try `alloc`, `mem`, `free`, `mem`. The count drops by one and recovers.
+The shell touches both ends of the page through the returned user address.
+The mapping uses a spare leaf below the stack guard. The kernel flushes
+translations on both map and unmap and reclaims outstanding pages on exit.
+
+Commands accept one directory or PID where shown. Executables resolve
+under `/bin` or by absolute path. A trailing `&` starts a detached job.
+The shell requires it for the continuous counter and prevents nested shells.
+Background jobs can write to the terminal but cannot read it or spawn children.
+
+Backspace and Delete erase
 the last character. Enter accepts CR, LF or CRLF. The buffer holds up to
 63 printable ASCII characters plus a terminator. Longer lines are discarded
 through the next line ending and produce a single error.
@@ -53,7 +78,9 @@ setup and the loop that clears .bss. This initializes the timer
 counter to zero. The CPU uses
 `stvec` to find `trap_entry` if a supervisor trap occurs. Boot then calls
 `kmain`, which prints K through `uart_puts` and starts the timer
-before entering `shell_run`.
+before launching `/bin/shell` as PID 1 and calling `schedule`. The command
+loop lives in `user/shell.c`. It uses `getchar` and `putchar` system calls.
+The scheduler uses `wfi` when all live processes are blocked.
 
 ## Follow a timer interrupt
 
@@ -73,75 +100,20 @@ Enter. The counter keeps advancing while you type.
 Ticks count delivered interrupts. Delayed handling shifts the next
 deadline, so the count is only an approximate measure of elapsed time.
 
-## Observe a lost update and a blocked reader
+## Observe scheduling in the diagnostic boot
 
-Run `sync`. Two processes each read the same kernel counter, yield, and
-write their snapshot plus one. Both read zero in the first run. In the
-second, the first process holds a one-permit semaphore across the yield.
-The second sleeps until the first hands it the permit.
+Run `make test` and inspect `build/pages.log`. The earlier `coop`, `sync`,
+`preempt` and `read` demonstrations run in the test kernel, where the
+test harness can inspect physical pages and control scheduler rounds.
 
-```text
-mini> sync
-unlocked = 1 of 2, wakeups = 0
-semaphore = 2 of 2, wakeups = 1
-```
-
-Run `read`, wait for the blocked message and press **Q** without Enter.
-Expect byte 81, one wakeup and a larger worker count. A byte already
-buffered at the time of the read needs zero wakeups.
-
-On QEMU virt, UART interrupt 10 reaches hart 0 through the PLIC supervisor
-context. The handler drains incoming bytes into a 256-byte ring, waking
-one queued reader per byte. It pauses receive interrupts while full.
-The shell uses `wfi` when idle. A user reader sleeps in a FIFO queue
-so the scheduler can run other tasks. On this single hart, masking
-interrupts across the empty check and queue insertion prevents a lost
-wakeup. Transmit still waits for the UART to accept each byte.
-
-## Watch timer preemption
-
-Run `preempt`. Two instances of `user_count` increment private counters
-until the kernel sets their stop flags. Neither loop makes a system call.
-The shell prints snapshots between rounds. Counts vary with host speed.
-
-```text
-mini> preempt
-A ready  A = 90784397  B = 94091926
-A ready  A = 183022979  B = 186640937
-A exited  A = 183022980  B = 279556171
-B exited
-```
-
-Each turn starts with a budget of two user-mode timer interrupts, roughly
-200 ms at 10 Hz. The first turn can be shorter because the timer is already
-running. After two rounds, the shell asks A to stop. A may finish an
-increment before reading the flag. B runs for another slice, then the
-shell stops B and reclaims both processes. Check `mem` to see the original
-free count.
-
-The timer driver handles tick accounting and rearming. In `kernel/trap.c`,
-the saved `sstatus.SPP` bit tells the handler which mode was interrupted.
-Only user ticks reach `process_tick` in `kernel/process.c`. An expired
-slice uses the same context switch as a voluntary yield, leaving the
-saved user PC unchanged.
-
-## Watch cooperative scheduling
-
-Run `coop` followed by `mem` with no shell page held.
-
-```text
-mini> coop
-ABABAB
-A = 13  B = 23
-mini> mem
-249 pages free
-```
-
-A and B start with local counters of 10 and 20. Each prints one letter,
-increments its counter, calls `yield()` and checks the counter on return.
-After A exits, B yields once more by itself. The shell displays their
-exit statuses and reclaims both processes. Voluntary yields end a turn
-early, even when the process has ticks left.
+- Cooperative workers yield between letters and print `ABABAB`.
+- Two increments yield between reading and writing a shared value. The
+  unlocked run loses an update. The semaphore run reaches two with one wakeup.
+- Two CPU-bound workers never yield. Timer preemption lets both advance.
+  After two rounds the test stops A and verifies that B keeps counting.
+- A reader sleeps on the UART queue while another worker runs. The harness
+  sends Q and Z together. Q wakes the reader once and Z is already buffered
+  for the next reader. The empty check and queue insertion mask interrupts.
 
 ## Trace a user program
 
@@ -186,13 +158,11 @@ with a software bit in the leaf entries.
 
 ## Try the system calls
 
-Run `hello` at the prompt. The count varies with uptime.
+Run `hello` at the prompt. Use `ticks` separately to inspect uptime.
 
 ```text
 mini> hello
 Hello from user space!
-ticks = 19
-exit status = 7
 ```
 
 The wrappers in `user/lib.c` place the call number in `a7`, pass arguments
@@ -211,10 +181,19 @@ starting at `a0`, and execute `ecall`. Returning calls deliver a result in
 | 8 | `read(fd, dst, count)` | Return the bytes read, or zero at end of file. |
 | 9 | `write(fd, src, count)` | Write at the current offset and return the byte count. |
 | 10 | `close(fd)` | Release the descriptor and return zero. |
+| 11 | `spawn(path, background)` | Launch an ELF. Return its PID, -1 for invalid input or missing file, or -2 for a launch failure. |
+| 12 | `wait(pid)` | Block for one foreground child, collect its status and release its resources. |
+| 13 | `kill(pid)` | Stop and reclaim a background child of the caller. |
+| 14 | `ps(index, info)` | Copy one PID, state and name into user memory. |
+| 15 | `list(path, index, name)` | Copy one directory entry into user memory. |
+| 16 | `mem()` | Count free physical pages. |
+| 17 | `alloc_page()` | Map one private user page and return its address. |
+| 18 | `free_page()` | Unmap the page and return its former address. |
+| 19 | Demo launch | Start an allowlisted built-in test by name in a separate process. |
 
-The demo first checks that unknown call 999 returns -1. It exits with
-status 1 if that check fails. Status 7 demonstrates a successful nonzero
-return to the shell.
+The greeting program checks that unknown call 999 returns -1. Successful
+foreground ELFs return silently. The alternate ELF exercises invalid user
+pointers, page reuse and automatic cleanup, then prints B and returns 42.
 
 In `kernel/trap.c`, exception code 8 identifies a user environment call.
 The handler updates the saved registers and advances `sepc` by four bytes
@@ -260,7 +239,7 @@ run without yielding on this single hart.
 In `kernel/vm.c`, `vm_init` builds three levels of page tables with 4 KiB
 leaves. The kernel, trap entry, kernel stack, page pool, UART and PLIC use
 supervisor-only identity mappings. Seven pages stay allocated for the root
-and lower-level tables. This leaves 249 pages free at boot.
+and lower-level tables. This leaves 249 pages free before the shell starts.
 
 Each process has a private Sv39 root. For built-in demos, user code and constants map the
 same physical image as other processes, with read/execute and read-only
@@ -291,6 +270,8 @@ A wakeup moves one waiter back to READY.
 4. Exit or a fault marks the process EXITED. The scheduler switches back
    to the kernel page table before another process runs. The caller reads
    the status and calls `process_reap` to release the slot and pages.
+   A foreground exit wakes the parent waiting on that PID. A detached
+   exit is reaped automatically after switching off its kernel stack.
 
 The diagnostic boot in `make test` exercises all eight slots twice. Each
 program writes a PID-dependent value at the same virtual address. The
@@ -341,6 +322,6 @@ written under `build/`.
 | --- | --- |
 | `alternate.log` | A replacement ELF runs at the same path. |
 | `kernel.reboot.log` | A fresh boot cannot open the previously saved note. |
-| `kernel.log` | File sharing, offsets, user buffer checks, timer preemption, cooperative scheduling, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
+| `kernel.log` | User shell session, process table exhaustion and reuse, file sharing, offsets, user buffer checks, page permissions and cleanup, system calls, user-mode completion and fault recovery, timer progress during input, line editing, overflow recovery and command errors. |
 | `breakpoint.log` | The reported breakpoint matches the disassembly. |
-| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it checks invalid ELF images, every loader allocation failure, process cleanup and wakes two blocked readers with X and Y. |
+| `pages.log` | A separate test kernel fills the pool before enabling paging, checks both ends of each page, tests exhaustion, invalid frees and reuse, then verifies all 256 pages are free. After paging starts it checks invalid ELF images, every loader allocation failure, process cleanup, cooperative scheduling, timer preemption, semaphore wakeups and UART readers. |

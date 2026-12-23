@@ -225,3 +225,29 @@ bool vm_copy_path(const struct address_space *space, char *dst, uintptr_t src, u
     }
     return false;
 }
+
+// ELF processes have a spare slot in the stack's existing leaf table.
+// The guard immediately above it remains unmapped.
+long vm_alloc_user(struct address_space *space)
+{
+    uintptr_t va = (uintptr_t)__user_data;
+    pte *slot = walk(space->root, va, false);
+    if (!slot || (*slot & V) || !vm_image_page(space, va, true, false, 0, NULL, 0))
+        return -1;
+    flush();
+    return va;
+}
+
+long vm_free_user(struct address_space *space)
+{
+    uintptr_t va = (uintptr_t)__user_data;
+    pte *slot = walk(space->root, va, false);
+    if (!slot || !(*slot & OWNED))
+        return -1;
+    void *page = (void *)(*slot >> 10 << 12);
+    *slot = 0;
+    flush();
+    if (!page_free(page))
+        fail();
+    return va;
+}

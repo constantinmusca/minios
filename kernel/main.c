@@ -1,4 +1,4 @@
-#include "shell.h"
+#include "process.h"
 #include "fs.h"
 #include "vm.h"
 #include "timer.h"
@@ -22,5 +22,11 @@ void kmain(void)
     extern void test_processes(void);
     test_processes();
 #endif
-    shell_run();
+    if (process_launch("/bin/shell", false) < 0)
+        uart_puts("cannot start /bin/shell\n");
+    else
+        schedule();
+    uart_puts("MiniOS halted\n");
+    for (;;)
+        __asm__ volatile ("wfi");
 }

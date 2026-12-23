@@ -1,4 +1,5 @@
 #include "pages.h"
+#include "sync.h"
 #include "elf.h"
 #include "process.h"
 #include "user.h"
@@ -138,7 +139,12 @@ static void test_elf(void)
     CHECK(!user_permissions(p, p->trap_frame->sp - PAGE_SIZE - 1));
     CHECK(!user_permissions(p, (uintptr_t)user_demo));
     size_t cost = baseline - pages_free_count();
-    CHECK(process_wait(p) == 7 && pages_free_count() == baseline);
+    CHECK(process_wait(p) == 0 && pages_free_count() == baseline);
+
+    // A detached child must be reaped by the scheduler with no wait call.
+    CHECK(process_launch("/bin/hello", true) > 0);
+    schedule();
+    CHECK(pages_free_count() == baseline);
 
     // Exercise every allocation failure, including the final BSS page.
     void *held[PAGE_COUNT];
@@ -156,6 +162,83 @@ static void test_elf(void)
     CHECK(pages_free_count() == baseline);
     // The full process-table test immediately below catches leaked slots.
     uart_puts("ELF tests passed\n");
+}
+
+// Each worker has a private counter and stop flag at the same user addresses.
+// Inspect them through their physical mappings between scheduler rounds.
+static void preempt_demo(void)
+{
+    struct process *a, *b;
+    if (!process_create_pair(user_count, user_count, &a, &b)) {
+        uart_puts("cannot create process pair\n");
+        return;
+    }
+    for (unsigned round = 0; round < 3; ++round) {
+        if (round == 2)
+            a->space.data[1] = 1;
+        schedule_round();
+        uart_puts(a->state == EXITED ? "A exited" : "A ready");
+        uart_puts("  A = ");
+        uart_decimal(a->space.data[0]);
+        uart_puts("  B = ");
+        uart_decimal(b->space.data[0]);
+        uart_puts("\n");
+    }
+    b->space.data[1] = 1;
+    schedule();
+    uart_puts(a->exit_status || b->exit_status ? "worker failed\n" : "B exited\n");
+    process_reap(a);
+    process_reap(b);
+}
+
+static void sync_demo(void)
+{
+    for (unsigned locked = 0; locked <= 1; ++locked) {
+        struct process *a, *b;
+        if (!process_create_pair(user_increment, user_increment, &a, &b)) {
+            uart_puts("cannot create process pair\n");
+            return;
+        }
+        counter_reset();
+        a->space.data[0] = b->space.data[0] = locked;
+        schedule();
+        uart_puts(locked ? "semaphore = " : "unlocked = ");
+        uart_decimal(counter_value());
+        uart_puts(" of 2, wakeups = ");
+        uart_decimal(a->wakeups + b->wakeups);
+        uart_puts("\n");
+        process_reap(a);
+        process_reap(b);
+    }
+}
+
+static void read_demo(void)
+{
+    struct process *worker, *reader;
+    if (!process_create_pair(user_count, user_reader, &worker, &reader)) {
+        uart_puts("cannot create process pair\n");
+        return;
+    }
+    // A byte sent with the command can arrive during the first worker slice.
+    schedule_round();
+    if (reader->state == BLOCKED) {
+        uart_puts("counter = ");
+        uart_decimal(worker->space.data[0]);
+        uart_puts("\nreader blocked, type one key\n");
+    }
+    while (reader->state != EXITED)
+        schedule_round();
+    worker->space.data[1] = 1;
+    schedule();
+    uart_puts("byte = ");
+    uart_decimal(reader->exit_status);
+    uart_puts(", wakeups = ");
+    uart_decimal(reader->wakeups);
+    uart_puts(", counter = ");
+    uart_decimal(worker->space.data[0]);
+    uart_puts("\n");
+    process_reap(worker);
+    process_reap(reader);
 }
 
 void test_processes(void)
@@ -238,6 +321,14 @@ void test_processes(void)
     CHECK(a->exit_status == 'X' && b->exit_status == 'Y');
     CHECK(a->wakeups == 1 && b->wakeups == 1);
     CHECK(process_reap(a) && process_reap(b));
+    CHECK(pages_free_count() == baseline);
+    CHECK(process_pair(user_a, user_b, results));
+    CHECK(results[0] == 13 && results[1] == 23);
+    uart_puts("\n");
+    sync_demo();
+    preempt_demo();
+    read_demo();
+    read_demo();
     CHECK(pages_free_count() == baseline);
     uart_puts("Process tests passed\n");
 }

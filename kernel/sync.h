@@ -16,7 +16,7 @@ struct semaphore {
 void sem_wait(struct semaphore *s);
 void sem_post(struct semaphore *s);
 
-// Teaching example used by the sync command.
+// Teaching example used by the scheduling tests.
 void counter_reset(void);
 unsigned counter_value(void);
 unsigned counter_increment(int locked);

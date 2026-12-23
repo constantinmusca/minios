@@ -2,6 +2,7 @@
 
 #include "vm.h"
 #include "fs.h"
+#include "syscall.h"
 
 enum { PROCESS_LIMIT = 8 };
 enum process_state { UNUSED, READY, RUNNING, BLOCKED, EXITED };
@@ -20,7 +21,9 @@ struct context {
 };
 
 struct process {
-    uint64_t pid;
+    uint64_t pid, parent, waiting;
+    bool detached;
+    char name[NAME_CAP];
     enum process_state state;
     struct address_space space;
     void *kernel_stack;
@@ -36,6 +39,11 @@ struct process {
 struct process *process_create(void (*entry)(void));
 struct process *process_create_elf(const uint8_t *image, size_t size);
 long process_wait(struct process *p);
+long process_launch(const char *path, bool detached);
+long process_spawn(uintptr_t path, unsigned long detached, bool demo);
+long process_join(uint64_t pid);
+long process_kill(uint64_t pid);
+long process_info(unsigned long index, uintptr_t dst);
 bool process_run(struct process *p);
 bool schedule_round(void);
 void schedule(void);

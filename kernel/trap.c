@@ -1,5 +1,6 @@
 #include "syscall.h"
 #include "process.h"
+#include "pages.h"
 #include "sync.h"
 #include "timer.h"
 #include "uart.h"
@@ -13,6 +14,31 @@ enum { REG_A0 = 10, REG_A1 = 11, REG_A2 = 12, REG_A7 = 17 };
 static int user_syscall(uint64_t *regs, uint64_t pc)
 {
     switch (regs[REG_A7]) {
+    case SYS_SPAWN:
+    case SYS_DEMO:
+        regs[REG_A0] = process_spawn(regs[REG_A0], regs[REG_A1], regs[REG_A7] == SYS_DEMO);
+        break;
+    case SYS_WAIT:
+        regs[REG_A0] = process_join(regs[REG_A0]);
+        break;
+    case SYS_KILL:
+        regs[REG_A0] = process_kill(regs[REG_A0]);
+        break;
+    case SYS_PS:
+        regs[REG_A0] = process_info(regs[REG_A0], regs[REG_A1]);
+        break;
+    case SYS_LIST:
+        regs[REG_A0] = fs_list(process_current(), regs[REG_A0], regs[REG_A1], regs[REG_A2]);
+        break;
+    case SYS_MEM:
+        regs[REG_A0] = pages_free_count();
+        break;
+    case SYS_ALLOC:
+        regs[REG_A0] = vm_alloc_user(&process_current()->space);
+        break;
+    case SYS_FREE:
+        regs[REG_A0] = vm_free_user(&process_current()->space);
+        break;
     case SYS_OPEN:
         regs[REG_A0] = fs_open(process_current(), regs[REG_A0], regs[REG_A1]);
         break;
@@ -32,10 +58,10 @@ static int user_syscall(uint64_t *regs, uint64_t pc)
         uart_putc(regs[REG_A0]);
         break;
     case SYS_GETCHAR:
-        regs[REG_A0] = (unsigned char)uart_getc();
+        regs[REG_A0] = process_current()->detached ? -1 : (unsigned char)uart_getc();
         break;
     case SYS_DEMO_INCREMENT:
-        regs[REG_A0] = counter_increment(regs[REG_A0] != 0);
+        regs[REG_A0] = process_current()->detached ? -1 : counter_increment(regs[REG_A0] != 0);
         break;
     case SYS_TICKS:
         regs[REG_A0] = timer_ticks();
